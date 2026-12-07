@@ -242,7 +242,7 @@ async function runBotForever() {
       }, 60_000);
       watchdog.unref();
 
-      // Jalur 3 — jaring pengaman: tiap 5 detik cek daftar orang di room.
+      // Jalur 3 — jaring pengaman: tiap 2 detik cek daftar orang di room.
       // Patokannya waktu masuk (participant.created): kalau dia keluar lalu
       // masuk lagi, created-nya berubah, jadi ketahuan walaupun event
       // keluar/masuknya tidak sampai ke bot. Kalau created tidak ada,
@@ -265,7 +265,7 @@ async function runBotForever() {
             if (key.startsWith(`${room.id}:`) && !present.has(key)) seen.delete(key);
           }
         }
-      }, 5_000);
+      }, 2_000);
       greetPoll.unref();
 
       console.log('Bot jalan. Tekan Ctrl+C buat berhenti.');
