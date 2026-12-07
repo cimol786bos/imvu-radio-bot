@@ -103,6 +103,14 @@ console.log(`🎵 ${BOT_NAME} avatar-bot — login sebagai ${username} ...`);
 // yang keluar lalu masuk lagi disapa lagi (kuncinya dihapus pas dia keluar).
 const seen = new Set();
 const greetKey = (roomId, userId) => `${roomId}:${userId}`;
+// Waktu masuk (participant.created) terakhir yang sudah disapa, per orang.
+// Ini yang paling bisa diandalkan: kalau orang keluar-masuk, created-nya
+// berubah, jadi ketahuan dia masuk lagi walaupun event keluar/masuknya
+// tidak sampai ke bot.
+const greetedJoins = new Map();
+// Sapaan yang sedang jalan (kunci + waktu masuk), biar polling tiap 5 detik
+// tidak menyapa orang yang sama dua kali bersamaan.
+const greetingInFlight = new Set();
 
 // Sapaan diputar bergantian — IMVU bisa mengabaikan pesan yang
 // persis sama berulang-ulang, jadi tiap sapaan beda kalimatnya.
@@ -114,6 +122,9 @@ const GREETINGS = [
 ];
 let greetIndex = 0;
 async function greet(room, participant) {
+  const key = greetKey(room.id, participant.userId) + '|' + (participant.created || '');
+  if (greetingInFlight.has(key)) return false;
+  greetingInFlight.add(key);
   try {
     let user = participant.user;
     if (!user) user = await participant.fetchUser().catch(() => undefined);
@@ -126,7 +137,14 @@ async function greet(room, participant) {
   } catch (e) {
     console.error(`❌ Gagal sapa di ${room.name}:`, e.message);
     return false;
+  } finally {
+    greetingInFlight.delete(key);
   }
+}
+
+function markGreeted(room, participant) {
+  seen.add(greetKey(room.id, participant.userId));
+  if (participant.created) greetedJoins.set(greetKey(room.id, participant.userId), participant.created);
 }
 
 async function runBotForever() {
@@ -167,7 +185,7 @@ async function runBotForever() {
       // Jalur 1 — event: sapa orang yang masuk room, persis gaya yang
       // user minta: "Welcome bosque <nama> enjoy in room"
       bot.on('participantJoin', async (participant, room) => {
-        if (await greet(room, participant)) seen.add(greetKey(room.id, participant.userId));
+        if (await greet(room, participant)) markGreeted(room, participant);
       });
 
       bot.on('roomJoin', (room) => console.log(`+ Masuk room: ${room.name} (${room.participants.size} orang di dalam)`));
@@ -191,7 +209,7 @@ async function runBotForever() {
           .filter((p) => !seen.has(greetKey(room.id, p.userId)))
           .slice(0, 5);
         for (const p of others) {
-          if (await greet(room, p)) seen.add(greetKey(room.id, p.userId));
+          if (await greet(room, p)) markGreeted(room, p);
           await new Promise((r) => setTimeout(r, 1500));
         }
       }
@@ -225,17 +243,22 @@ async function runBotForever() {
       watchdog.unref();
 
       // Jalur 3 — jaring pengaman: tiap 5 detik cek daftar orang di room.
-      // Kalau ada wajah baru yang belum disapa (misal event join-nya tidak
-      // sampai ke bot), sapa. Orang yang sudah keluar dihapus dari daftar,
-      // jadi kalau dia masuk lagi, disapa lagi.
+      // Patokannya waktu masuk (participant.created): kalau dia keluar lalu
+      // masuk lagi, created-nya berubah, jadi ketahuan walaupun event
+      // keluar/masuknya tidak sampai ke bot. Kalau created tidak ada,
+      // pakai cara lama (baru terlihat di daftar = belum disapa).
       const greetPoll = setInterval(() => {
         for (const room of bot.rooms.values()) {
           const present = new Set();
           for (const p of room.participants.values()) {
             const key = greetKey(room.id, p.userId);
             present.add(key);
-            if (p.user?.username && p.user.username !== username && !seen.has(key)) {
-              void greet(room, p).then((ok) => { if (ok) seen.add(key); });
+            if (!p.user?.username || p.user.username === username) continue;
+            const joinTime = p.created || '';
+            const freshJoin = joinTime && greetedJoins.get(key) !== joinTime;
+            const unseen = !joinTime && !seen.has(key);
+            if (freshJoin || unseen) {
+              void greet(room, p).then((ok) => { if (ok) markGreeted(room, p); });
             }
           }
           for (const key of [...seen]) {
