@@ -1,0 +1,5 @@
+# Supaya ffmpeg tersedia di Railway (Nixpacks).
+# Kalau ini tidak bekerja, server.py tetap jalan: dia streaming MP3 mentah
+# tanpa ffmpeg sebagai fallback.
+[phases.setup]
+aptPkgs = ["ffmpeg"]

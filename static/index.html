@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DJ Bro — IMVU Radio Bot</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f0f1a;color:#eee}
+  header{background:linear-gradient(90deg,#7c3aed,#db2777);padding:20px 24px}
+  header h1{margin:0;font-size:26px} header p{margin:6px 0 0;opacity:.9}
+  main{max-width:980px;margin:0 auto;padding:20px;display:grid;gap:16px}
+  .card{background:#1b1b2e;border:1px solid #33334d;border-radius:14px;padding:18px}
+  .card h2{margin:0 0 10px;font-size:18px}
+  .np{font-size:22px;font-weight:700} .muted{color:#aaa;font-size:14px}
+  audio{width:100%;margin-top:12px}
+  button{background:#7c3aed;color:#fff;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;font-weight:600}
+  button.ghost{background:#2a2a44} button:hover{filter:brightness(1.15)}
+  input,select{padding:10px;border-radius:8px;border:1px solid #444;background:#111;color:#eee;width:100%}
+  .row{display:flex;gap:8px;flex-wrap:wrap} .row input{flex:1;min-width:180px}
+  ul{list-style:none;padding:0;margin:0} li{padding:8px 10px;border-bottom:1px solid #2a2a44;display:flex;justify-content:space-between;gap:10px;align-items:center}
+  code{background:#111;padding:2px 6px;border-radius:6px;color:#fbbf24}
+  .chat{height:260px;overflow-y:auto;background:#111;border-radius:10px;padding:12px}
+  .chat p{margin:6px 0} .chat .bot{color:#fbbf24} .chat .sys{color:#888;font-size:13px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media(max-width:700px){.grid2{grid-template-columns:1fr}}
+  .pill{display:inline-block;background:#2a2a44;border-radius:999px;padding:4px 10px;font-size:13px;margin:2px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎵 DJ Bro — IMVU Radio Bot</h1>
+  <p>Bot radio buatan sendiri buat room IMVU lo. Request lagu, antrean jalan, stream 24/7.</p>
+</header>
+<main>
+  <div class="card">
+    <h2>▶️ Lagi diputar</h2>
+    <div class="np" id="np">Memuat...</div>
+    <div class="muted" id="meta"></div>
+    <audio id="player" src="/stream" controls preload="none"></audio>
+    <p class="muted">Tekan play di atas buat dengerin stream-nya langsung dari sini. Di IMVU, yang dipaste itu URL stream-nya, bukan halaman ini.</p>
+    <div class="row">
+      <button onclick="api('/api/skip','POST')">⏭️ Skip</button>
+      <button class="ghost" onclick="api('/api/stop','POST')">⏹️ Stop</button>
+      <button class="ghost" onclick="api('/api/clear','POST')">🗑️ Kosongkan antrean</button>
+      <button class="ghost" onclick="refresh()">🔄 Refresh</button>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>🎶 Request lagu</h2>
+      <div class="row">
+        <input id="q" placeholder="Judul lagu, misal: SoundHelix Song 1" onkeydown="if(event.key==='Enter')requestSong()">
+        <button onclick="requestSong()">Request</button>
+      </div>
+      <p class="muted" id="reqMsg"></p>
+      <h2 style="margin-top:16px">📀 Library</h2>
+      <ul id="lib"></ul>
+    </div>
+    <div class="card">
+      <h2>📋 Antrean</h2>
+      <ul id="queue"><li class="muted">Memuat...</li></ul>
+      <h2 style="margin-top:16px">🕘 Baru diputar</h2>
+      <ul id="hist"></ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>💬 Simulator Chat IMVU — coba perintah bot di sini</h2>
+    <p class="muted">Di IMVU asli, perintah ini diketik di chat room dan dibaca akun bot. Di sini logikanya sama persis, biar lo bisa ngetes sebelum deploy.</p>
+    <div class="chat" id="chat"><p class="sys">— DJ Bro masuk room. Ketik !help —</p></div>
+    <div class="row" style="margin-top:10px">
+      <input id="chatUser" value="Guest" style="max-width:120px">
+      <input id="chatMsg" placeholder="Ketik !play SoundHelix Song 2" onkeydown="if(event.key==='Enter')sendChat()">
+      <button onclick="sendChat()">Kirim</button>
+    </div>
+    <p style="margin-top:12px">
+      <span class="pill"><code>!play &lt;judul&gt;</code></span>
+      <span class="pill"><code>!add &lt;judul&gt;</code></span>
+      <span class="pill"><code>!skip</code></span>
+      <span class="pill"><code>!queue</code></span>
+      <span class="pill"><code>!np</code></span>
+      <span class="pill"><code>!library</code></span>
+      <span class="pill"><code>!radio &lt;genre&gt;</code></span>
+      <span class="pill"><code>!radio off</code></span>
+      <span class="pill"><code>!help</code></span>
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>🔌 Pasang ke IMVU (3 langkah)</h2>
+    <ol>
+      <li><b>Deploy server ini</b> biar dapat URL <code>https://</code> — lihat <code>README.md</code> (Railway / Render / VPS). Lokal <code>http://localhost:8000/stream</code> <b>tidak bisa</b> dipaste ke IMVU, IMVU minta HTTPS.</li>
+      <li>Di IMVU, buka room lo &gt; ikon <b>Media</b> &gt; nyalain <b>Radio Streaming</b> &gt; paste URL stream lo: <code>https://domain-lo/stream</code> &gt; Save.</li>
+      <li>Semua orang di room nyalain radio di IMVU mereka, terus request lagu lewat chat: <code>!play judul lagu</code>. Musik jalan 24/7 selama server nyala — PC lo boleh mati.</li>
+    </ol>
+    <p class="muted"><b>Tambah lagu:</b> taruh file MP3 ke folder <code>music/</code>, tambahin judul/artis/genre-nya di <code>library.json</code>, restart server. Pakai lagu yang lo punya haknya / bebas lisensi — jangan upload lagu bajakan ke server publik.</p>
+  </div>
+</main>
+<script>
+async function api(path, method='GET', body){
+  const r = await fetch(path, {method, headers:{'Content-Type':'application/json'}, body: body?JSON.stringify(body):undefined});
+  return r.json();
+}
+async function refresh(){
+  const s = await api('/api/status');
+  document.getElementById('np').textContent = s.now_playing ? '🎵 ' + s.now_playing : '— lagi nggak ada lagu —';
+  document.getElementById('meta').textContent =
+    `Room: ${s.room} • Bot: ${s.bot} • Pendengar stream: ${s.listeners} • Uptime: ${Math.floor(s.uptime_seconds/60)} mnt` +
+    (s.radio_genre ? ` • 📻 Radio genre: ${s.radio_genre}` : ' • 📻 Auto DJ: semua genre');
+  document.getElementById('queue').innerHTML = s.queue.length
+    ? s.queue.map((t,i)=>`<li><span>${i+1}. ${t}</span></li>`).join('')
+    : '<li class="muted">Antrean kosong — request lagu dengan !play</li>';
+  document.getElementById('hist').innerHTML = s.history.length
+    ? s.history.slice().reverse().map(t=>`<li><span>${t}</span></li>`).join('')
+    : '<li class="muted">Belum ada history</li>';
+  const lib = await api('/api/library');
+  document.getElementById('lib').innerHTML = lib.library.map((t,i)=>
+    `<li><span>${i+1}. ${t.title} — ${t.artist} <span class="muted">[${t.genre}]</span></span><button onclick="quickPlay('${t.title.replace(/'/g,"")}')">▶️ Play</button></li>`).join('');
+}
+async function quickPlay(title){ const r = await api('/api/chat','POST',{user:'Dashboard',message:'!play '+title}); document.getElementById('reqMsg').textContent = r.reply; refresh(); }
+async function requestSong(){
+  const q = document.getElementById('q').value.trim(); if(!q) return;
+  const r = await api('/api/chat','POST',{user:'Dashboard',message:'!play '+q});
+  document.getElementById('reqMsg').textContent = r.reply;
+  document.getElementById('q').value=''; refresh();
+}
+function addChat(who, text, cls){
+  const c = document.getElementById('chat');
+  const p = document.createElement('p'); p.className = cls||'';
+  p.textContent = (who? who+': ':'') + text;
+  c.appendChild(p); c.scrollTop = c.scrollHeight;
+}
+async function sendChat(){
+  const user = document.getElementById('chatUser').value.trim()||'Guest';
+  const msg = document.getElementById('chatMsg').value.trim(); if(!msg) return;
+  addChat(user, msg); document.getElementById('chatMsg').value='';
+  const r = await api('/api/chat','POST',{user, message:msg});
+  if(r.reply) addChat('🤖 DJ Bro', r.reply, 'bot');
+  refresh();
+}
+refresh(); setInterval(refresh, 8000);
+</script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+# DJ Bro memakai Python stdlib saja, tidak ada dependensi pip.
+# File ini ada supaya platform deploy (Railway/Render) mengenalinya sebagai proyek Python.

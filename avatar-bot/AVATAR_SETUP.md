@@ -1,0 +1,111 @@
+# 🤖 DJ Bro — Avatar Bot IMVU
+
+Avatar bot = akun avatar **khusus** yang kelihatan di room lo, duduk di
+sana, nyapa orang masuk, dan jawab perintah musik di chat room.
+
+## Yang perlu lo tahu dulu (penting)
+
+- **Avatar bot itu akun IMVU beneran.** Bukan fitur bawaan radio. Jadi lo
+  butuh **satu akun IMVU kedua** khusus buat bot.
+- **Avatar-nya cuma urusan chat.** Musiknya tetap dari radio server
+  (`server.py`) lewat Radio Streaming room. Avatar tanpa radio = bot
+  ngobrol tapi nggak ada musik. Radio tanpa avatar = musik jalan tapi
+  nggak ada yang jawab request. **Dua-duanya harus nyala.**
+- **Library yang dipakai bukan resmi IMVU**: `@imvu/bot` + `@imvu/client`
+  (dhkatz/imvu.js, MIT, open source, github.com/dhkatz/imvu.js).
+  IMVU tidak menyediakan API bot resmi, jadi library ini pakai API web
+  IMVU yang ada. Risikonya: IMVU bisa mengubah API-nya kapan saja dan
+  bot berhenti jalan, atau akun bot kena batasan. **Makanya pakai akun
+  khusus, jangan akun utama lo.**
+
+## Langkah 1 — Bikin akun bot
+
+1. Daftar akun IMVU baru (email berbeda) — ini akun **DJ Bro**.
+2. Verifikasi email akun itu (biar bisa balas chat/IM).
+3. Dandanin avatarnya di IMVU (baju, nama) — ini yang dilihat orang di room.
+4. Dari akun **utama** lo, add akun bot sebagai teman.
+
+> ⚠️ Jangan pernah kirim password akun utama lo ke siapa pun, termasuk
+> ke aku. Password akun bot cuma ditulis di file `.env` di komputer/
+> server lo sendiri, tidak di chat.
+
+## Langkah 2 — Siapkan room
+
+1. Cari **Room ID** lo: buka room lo di browser, lihat URL-nya.
+   Contoh: `https://www.imvu.com/rooms/room-123456-1/` → Room ID-nya `123456-1`.
+2. Invite akun bot ke room lo.
+3. Jadikan akun bot **Moderator** room (biar bisa nyalain radio dan
+   perintah `!stop` jalan). Kalau room lo AP (Access Pass), akun bot
+   juga harus punya Access Pass, kalau tidak dia ditolak di pintu.
+
+## Langkah 3 — Jalankan di laptop (buat ngetes)
+
+```bash
+cd avatar-bot
+cp .env.example .env
+# isi .env: IMVU_USERNAME, IMVU_PASSWORD, IMVU_ROOM_ID, RADIO_URL
+npm install
+node avatar-bot.mjs --test   # tes tanpa login IMVU, pura-pura kirim chat
+node avatar-bot.mjs          # masuk room beneran
+```
+
+Pastikan radio server juga jalan di terminal lain:
+```bash
+cd .. && python3 server.py
+```
+
+Kalau berhasil, di log muncul `✅ Login berhasil` dan
+`✅ Avatar bot masuk 1 room: <nama room>`, dan di IMVU room lo
+kelihatan avatar DJ Bro masuk dan nyapa.
+
+## Langkah 4 — Biar nyala 24/7 (deploy)
+
+Avatar bot dan radio server harus jalan bareng di server yang sama:
+
+- **Satu VPS:** jalankan dua proses — `python3 server.py` dan
+  `node avatar-bot/avatar-bot.mjs` (pakai `tmux` / `systemd` / `pm2`).
+  `RADIO_URL` di `.env` tetap `http://localhost:8000`.
+- **Railway (dua service dari repo yang sama):**
+  - Service 1 (radio): start command `python3 server.py`
+  - Service 2 (avatar): start command `node avatar-bot/avatar-bot.mjs`,
+    dengan env `RADIO_URL=https://<domain-service-1>` dan
+    `IMVU_USERNAME` / `IMVU_PASSWORD` / `IMVU_ROOM_ID` diisi di
+    Variables Railway (jangan tulis di repo).
+
+## Perintah yang dijawab avatar di room
+
+Semua diteruskan ke radio server, balasannya sama kayak di dashboard:
+
+```
+!play <judul>   request lagu        !queue   liat antrean
+!add <judul>    sama kayak !play    !np      lagu yang lagi jalan
+!skip           skip lagu           !library liat semua lagu
+!stop           berhenti (moderator)!radio <genre> / !radio off
+!help           semua perintah      !like    suka lagu ini
+```
+
+Plus: avatar otomatis nyapa orang yang masuk room.
+
+## Kalau bot nggak masuk room
+
+- `❌ Isi dulu .env` → `.env` belum diisi / salah nama file.
+- Login gagal → username/password akun bot salah, atau akun belum
+  verifikasi email, atau IMVU minta captcha — login sekali manual
+  di imvu.com dulu, baru coba lagi.
+- `Gagal masuk <room id>` → Room ID salah (cek ujung URL room),
+  room penuh, atau akun bot belum di-invite / belum jadi teman.
+- Bot masuk tapi nggak jawab → `RADIO_URL` salah / radio server
+  belum jalan. Cek `node avatar-bot.mjs --test` dulu.
+- Bot tiba-tiba keluar → IMVU mutus koneksi; bot ini otomatis
+  coba masuk lagi (rejoin). Kalau di-boot dari room, dia diam
+  di luar sampai lo invite lagi.
+
+## File-file
+
+```
+avatar-bot/
+  avatar-bot.mjs   # bot-nya (login, join room, teruskan perintah)
+  package.json     # dependensi @imvu/bot + @imvu/client
+  .env.example     # contoh isi .env (salin jadi .env, lalu isi)
+  AVATAR_SETUP.md  # file ini
+```
