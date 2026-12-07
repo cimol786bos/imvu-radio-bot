@@ -170,33 +170,67 @@ YT_PENDING = {}  # query (lower) -> True, biar tidak dobel download
 
 
 def youtube_search(query):
-    """Cari di YouTube, kembalikan (video_id, judul, durasi_detik) hasil
-    pertama, atau None kalau tidak ketemu / gagal."""
+    """Cari di YouTube, kembalikan (video_id, judul, durasi_detik,
+    url_audio_langsung) hasil pertama, atau None kalau tidak ketemu /
+    gagal. url_audio_langsung adalah link file audio YouTube yang bisa
+    di-stream langsung tanpa download (ffmpeg yang membacanya)."""
     cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist",
-           "--print", "%(id)s|%(title)s|%(duration)s", f"ytsearch1:{query}"]
+           "-f", "bestaudio[ext=m4a]/bestaudio/best",
+           "--print", "%(id)s|%(title)s|%(duration)s|%(url)s", f"ytsearch1:{query}"]
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     line = (out.stdout or "").strip().splitlines()
     if not line:
         return None
     parts = line[-1].split("|")
-    if len(parts) < 3:
+    if len(parts) < 4:
         return None
     try:
         duration = int(float(parts[2])) if parts[2] not in ("NA", "") else 0
     except ValueError:
         duration = 0
-    return parts[0].strip(), parts[1].strip(), duration
+    return parts[0].strip(), parts[1].strip(), duration, parts[3].strip()
 
 
-def youtube_download_and_queue(query, user):
-    """Jalan di background thread: cari di YouTube, download MP3-nya,
-    masukkan ke library + antrean. Dipanggil dari !play / !yt."""
+def youtube_stream_and_queue(query, user):
+    """Jalan di background thread: cari di YouTube, langsung STREAM audionya
+    tanpa download — lagu muter dalam hitungan detik, bukan ±1 menit.
+    Kalau streaming langsung tidak bisa (misal YouTube ngeblok IP server),
+    jatuh ke download MP3 seperti dulu."""
     try:
         found = youtube_search(query)
         if not found:
             print(f"❌ YouTube: '{query}' tidak ketemu.")
             return
-        vid, title, duration = found
+        vid, title, duration, stream_url = found
+        if duration and duration > 900:
+            print(f"❌ YouTube: '{title}' kepanjangan ({duration//60} mnt, maks 15 mnt).")
+            return
+        if stream_url and FFMPEG_EXE:
+            track = {"title": title, "artist": "YouTube", "genre": "youtube",
+                     "stream_url": stream_url, "bitrate_kbps": 128}
+            with state_lock:
+                song_queue.insert(0, track)
+            skip_event.set()
+            print(f"▶️ YouTube: '{title}' langsung di-stream (request {user})")
+            return
+        print(f"⚠️ YouTube: streaming langsung tidak bisa, download dulu: '{title}'")
+        youtube_download_and_queue(query, user)
+    except Exception as e:
+        print(f"❌ YouTube gagal '{query}': {e}")
+    finally:
+        YT_PENDING.pop(query.lower(), None)
+
+
+def youtube_download_and_queue(query, user):
+    """Jalan di background thread: cari di YouTube, download MP3-nya,
+    masukkan ke library + antrean. Dipanggil dari !play / !yt.
+    (Dipakai sebagai fallback kalau streaming langsung tidak bisa.)"""
+    try:
+        found = youtube_search(query)
+        if not found:
+            print(f"❌ YouTube: '{query}' tidak ketemu.")
+            return
+        vid, title, duration, _stream_url = found
         if duration and duration > 900:
             print(f"❌ YouTube: '{title}' kepanjangan ({duration//60} mnt, maks 15 mnt).")
             return
@@ -244,10 +278,10 @@ def queue_from_youtube(query, user):
     if key in YT_PENDING:
         return f"🔍 '{query}' lagi dicari di YouTube, tunggu sebentar ya..."
     YT_PENDING[key] = True
-    threading.Thread(target=youtube_download_and_queue,
+    threading.Thread(target=youtube_stream_and_queue,
                      args=(query, user), daemon=True).start()
-    return (f"🔍 '{query}' nggak ada di library. Lagi dicari di YouTube... "
-            f"download ±1 menit, nanti langsung diputar (motong lagu yang lagi jalan).")
+    return (f"🔍 '{query}' nggak ada di library. Lagi disambungin langsung ke YouTube... "
+            f"sebentar lagi diputar (motong lagu yang lagi jalan).")
 
 
 # ---- Otak bot: perintah chat ala IMVU ----
@@ -290,7 +324,7 @@ def handle_command(user, message):
             if pool:
                 t = random.choice(pool)
             else:
-                # Terakhir: cari di YouTube, download, langsung putar.
+                # Terakhir: cari di YouTube, stream langsung, langsung putar.
                 return queue_from_youtube(arg, user)
         if cmd == "add":
             with state_lock:
@@ -365,28 +399,59 @@ def broadcast(chunk):
 
 
 def play_track(t):
-    """Putar 1 file MP3 via ffmpeg -re, sebar chunk-nya ke semua client."""
+    """Putar 1 lagu via ffmpeg -re, sebar chunk-nya ke semua client.
+    Lagu bisa berupa file MP3 lokal (t['file']) atau stream YouTube
+    langsung (t['stream_url']) — ffmpeg yang membaca URL-nya."""
     global now_playing, now_started_at
-    path = os.path.join(MUSIC_DIR, t["file"])
-    if not os.path.exists(path):
+    is_stream = bool(t.get("stream_url"))
+    if is_stream:
+        src = t["stream_url"]
+    elif t.get("file"):
+        src = os.path.join(MUSIC_DIR, t["file"])
+        if not os.path.exists(src):
+            return
+    else:
         return
     with state_lock:
         now_playing = t
         now_started_at = time.time()
     skip_event.clear()
-    try:
-        proc = subprocess.Popen(
-            [FFMPEG_EXE or "ffmpeg", "-v", "error", "-re", "-i", path, "-vn",
-             "-c:a", "libmp3lame", "-b:a", f"{BITRATE}k", "-f", "mp3", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except (FileNotFoundError, OSError):
+    if not FFMPEG_EXE:
+        if is_stream:
+            # Tanpa ffmpeg, stream YouTube tidak bisa diubah jadi MP3.
+            print(f"   ⚠️ Tidak ada ffmpeg, stream YouTube '{t['title']}' tidak bisa diputar.")
+            return
         # ffmpeg tidak ada di server (misal Railway tanpa aptPkgs):
         # stream file MP3 mentah, dipacing real-time sesuai bitrate.
         print(f"   ffmpeg tidak ditemukan, streaming mentah: {t['file']}")
         chunk_bytes = 8192
         track_kbps = int(t.get("bitrate_kbps") or BITRATE)
         pace = (chunk_bytes * 8) / max(track_kbps * 1000, 1)
-        with open(path, "rb") as f:
+        with open(src, "rb") as f:
+            while not skip_event.is_set():
+                start = time.time()
+                chunk = f.read(chunk_bytes)
+                if not chunk:
+                    break
+                broadcast(chunk)
+                time.sleep(max(0, pace - (time.time() - start)))
+        return
+    try:
+        proc = subprocess.Popen(
+            [FFMPEG_EXE, "-v", "error", "-re", "-i", src, "-vn",
+             "-c:a", "libmp3lame", "-b:a", f"{BITRATE}k", "-f", "mp3", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except (FileNotFoundError, OSError):
+        if is_stream:
+            print(f"   ⚠️ ffmpeg gagal jalan, stream YouTube '{t['title']}' tidak bisa diputar.")
+            return
+        # ffmpeg tidak ada di server (misal Railway tanpa aptPkgs):
+        # stream file MP3 mentah, dipacing real-time sesuai bitrate.
+        print(f"   ffmpeg tidak ditemukan, streaming mentah: {t['file']}")
+        chunk_bytes = 8192
+        track_kbps = int(t.get("bitrate_kbps") or BITRATE)
+        pace = (chunk_bytes * 8) / max(track_kbps * 1000, 1)
+        with open(src, "rb") as f:
             while not skip_event.is_set():
                 start = time.time()
                 chunk = f.read(chunk_bytes)
