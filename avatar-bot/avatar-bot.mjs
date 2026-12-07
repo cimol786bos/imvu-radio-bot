@@ -104,7 +104,15 @@ console.log(`🎵 ${BOT_NAME} avatar-bot — login sebagai ${username} ...`);
 const seen = new Set();
 const greetKey = (roomId, userId) => `${roomId}:${userId}`;
 
-// Sapa satu orang di room. Kembalikan true kalau pesannya terkirim.
+// Sapaan diputar bergantian — IMVU bisa mengabaikan pesan yang
+// persis sama berulang-ulang, jadi tiap sapaan beda kalimatnya.
+const GREETINGS = [
+  (name) => `Welcome bosque ${name} enjoy in room 🎵`,
+  (name) => `Welcome bosque ${name}, selamat datang di room! 🎵`,
+  (name) => `Halo bosque ${name}, enjoy in room ya! 🎵`,
+  (name) => `Welcome ${name}! Enjoy the music bosque 🎵`,
+];
+let greetIndex = 0;
 async function greet(room, participant) {
   try {
     let user = participant.user;
@@ -112,7 +120,8 @@ async function greet(room, participant) {
     const name = user?.username;
     if (!name || name === username) return false;
     console.log(`👋 Sapa ${name} di ${room.name}`);
-    await room.say(`Welcome bosque ${name} enjoy in room 🎵`);
+    const text = GREETINGS[greetIndex++ % GREETINGS.length](name);
+    await room.say(text);
     return true;
   } catch (e) {
     console.error(`❌ Gagal sapa di ${room.name}:`, e.message);
