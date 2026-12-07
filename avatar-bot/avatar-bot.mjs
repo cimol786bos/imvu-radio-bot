@@ -126,6 +126,51 @@ function parseControlCommand(text) {
   return null;
 }
 
+// Perintah tendang pakai bahasa natural, tanpa "!":
+//   "cilok tendang Raka" / "cilok tendang 123456789" / "cilok kick Raka"
+// Balik { type: 'kick', target } atau null kalau bukan perintah tendang.
+function parseKickCommand(text) {
+  const t = (text || '').trim().replace(/\s+/g, ' ');
+  const m = t.match(/^(?:cilok|dj\s*bro|djbro)\s+(?:tendang|kick|boot)\s+(.+)$/i);
+  return m ? { type: 'kick', target: m[1].trim() } : null;
+}
+
+// Tendang orang dari room — butuh akun bot jadi moderator/owner room,
+// kalau tidak IMVU menolak. Cari target berdasarkan cid atau username
+// (persis dulu, kalau tidak ada baru sebagian nama).
+async function doKick(bot, room, reply, targetArg) {
+  const target = (targetArg || '').trim();
+  if (!target) { await reply('Siapa yang mau ditendang, bosque? Contoh: cilok tendang Raka'); return; }
+  const participants = [...room.participants.values()];
+  const nameOf = (p) => p.user?.username || '';
+  let pick = null;
+  if (/^\d+$/.test(target)) {
+    pick = participants.find((p) => String(p.userId) === target);
+  } else {
+    const low = target.toLowerCase();
+    pick = participants.find((p) => nameOf(p).toLowerCase() === low);
+    if (!pick) {
+      const partial = participants.filter((p) => nameOf(p).toLowerCase().includes(low));
+      if (partial.length === 1) pick = partial[0];
+      else if (partial.length > 1) {
+        await reply(`Ada beberapa yang mirip: ${partial.map(nameOf).join(', ')}. Sebutin nama lengkapnya, bosque.`);
+        return;
+      }
+    }
+  }
+  if (!pick) { await reply(`"${target}" nggak ada di room ini, bosque.`); return; }
+  const pickName = nameOf(pick) || target;
+  if (String(pick.userId) === String(bot.client.account.id)) { await reply('Eh, gue nggak bisa nendang diri sendiri, bosque 😅'); return; }
+  if (pick.user && isBotAdmin(pick.user)) { await reply(`"${pickName}" itu admin juga, bosque — gue nggak bisa nendang dia.`); return; }
+  try {
+    await room.boot(pick.userId);
+    await reply(`Siap bosque, "${pickName}" udah gue tendang dari room 🎵`);
+  } catch (e) {
+    console.error('tendang gagal:', e.message);
+    await reply('⚠️ Gagal nendang, bosque — akun iDenis bukan moderator di room ini. Minta owner room jadiin iDenis moderator dulu, baru gue bisa nendang.');
+  }
+}
+
 // Pesan gagal pindah yang sesuai penyebabnya: penuh, private, atau lain.
 function moveErrorReply(e) {
   const msg = e?.message || '';
@@ -301,6 +346,9 @@ function registerControlCommands(bot) {
   });
   bot.command('outfit', { ...adminOnly, description: 'Lihat / ganti outfit bot: !outfit (daftar) atau !outfit <nama/nomor> (khusus yang diizinin)', aliases: ['outfits'], sources: ['room'] }, async (ctx) => {
     await doOutfit(ctx.bot, ctx.source, (m) => ctx.reply(m), (ctx.argText || '').trim());
+  });
+  bot.command('tendang', { ...adminOnly, description: 'Tendang orang dari room: !tendang <nama/cid> (khusus yang diizinin, bot harus jadi moderator room)', aliases: ['kick', 'boot'], sources: ['room'] }, async (ctx) => {
+    await doKick(ctx.bot, ctx.source, (m) => ctx.reply(m), (ctx.argText || '').trim());
   });
   bot.command('admin', { ...adminOnly, description: 'Lihat siapa saja yang boleh merintah bot', sources: ['room'] }, async (ctx) => {
     await ctx.reply(`Yang boleh merintah gue: ${BOT_ADMINS.join(', ')}.`);
@@ -500,6 +548,20 @@ if (process.argv.includes('--test')) {
     const label = !got ? null : got.type === 'outfit' ? `outfit:${got.arg}` : got.type;
     console.log(`  "${input}" -> ${label} ${label === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
   }
+  // Tes perintah natural tendang ("cilok tendang ...").
+  console.log('\n--- Tes perintah natural tendang ---');
+  for (const [input, expect] of [
+    ['cilok tendang Raka', 'kick:Raka'],
+    ['cilok tendang 123456789', 'kick:123456789'],
+    ['cilok kick Raka', 'kick:Raka'],
+    ['cilok tendang', null],
+    ['tendang Raka', null],
+    ['halo cilok', null],
+  ]) {
+    const got = parseKickCommand(input);
+    const label = !got ? null : `kick:${got.target}`;
+    console.log(`  "${input}" -> ${label} ${label === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
+  }
   process.exit(0);
 }
 
@@ -658,6 +720,18 @@ async function runBotForever() {
             if (ctrl.type === 'sit') await doSit(bot, message.source, (m) => message.reply(m));
             else if (ctrl.type === 'stand') await doStand(bot, message.source, (m) => message.reply(m));
             else if (ctrl.type === 'outfit') await doOutfit(bot, message.source, (m) => message.reply(m), ctrl.arg);
+            return;
+          }
+          // Perintah tendang ("cilok tendang <nama/cid>") — cuma admin,
+          // cuma di room. Bukan admin: ditolak terang-terangan, soalnya
+          // perintah ini jelas ditujukan ke bot.
+          const kick = parseKickCommand(text);
+          if (kick && message.source?.type === 'room') {
+            if (!isBotAdmin(message.author)) {
+              await message.reply('Maaf bosque, perintah itu cuma buat yang diizinin.').catch(() => {});
+              return;
+            }
+            await doKick(bot, message.source, (m) => message.reply(m), kick.target);
             return;
           }
           if (!isChatForBot(text, message)) return;

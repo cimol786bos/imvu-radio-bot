@@ -100,6 +100,7 @@ dibisikin: "Maaf bosque, perintah itu cuma buat yang diizinin."
 !berdiri          berdiri lagi
 !outfit           liat daftar outfit akun bot
 !outfit <nama>    ganti ke outfit itu (nama atau nomor dari daftar)
+!tendang <nama>   tendang orang dari room (nama atau cid; bot harus jadi moderator room)
 !admin            liat siapa saja yang boleh merintah bot
 !room <id/link>   pindah bot ke room lain (id room atau link room-nya)
 !pulang           balik bot ke room CIMOL GOBLOG
@@ -123,6 +124,8 @@ berdiri           berdiri lagi
 outfit            liat daftar outfit akun bot
 outfit <nama>     ganti ke outfit itu (nama atau nomor dari daftar)
 ganti outfit <nama>
+cilok tendang <nama>   tendang orang dari room (nama atau cid)
+cilok tendang <cid>    tendang pakai cid IMVU orang itu
 ```
 
 Catatan:
@@ -134,6 +137,13 @@ Catatan:
   lalu duduk di kursi kosong pertama. Kalau di room lo tidak ada kursi
   yang bisa diduduki bot, dia bakal bilang begitu — cek log Railway
   (baris `🪑 Furnitur di room...`) buat lihat furnitur yang ketemu.
+- **Tendang**: bot cuma bisa nendang kalau akun iDenis jadi moderator
+  (atau owner) di room itu — itu aturan IMVU, bukan dari bot. Di room
+  CIMOL GOBLOG moderatornya sekarang cuma iCil; minta owner (moels)
+  jadiin iDenis moderator dulu lewat setting room, baru perintah
+  `cilok tendang <nama>` bisa jalan. Bot tidak bisa nendang dirinya
+  sendiri atau sesama admin. Kalau nama yang diketik mirip beberapa
+  orang, bot bakal minta nama lengkapnya.
 - **Pindah room** (`!room` / `cilok masuk room ...`): bot masuk ke room
   tujuan dulu, kalau berhasil baru keluar dari room lama. Bisa juga
   lewat DM/whisper ke bot, jadi admin bisa manggil bot dari mana saja.
