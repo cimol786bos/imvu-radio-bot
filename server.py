@@ -73,9 +73,10 @@ for t in LIBRARY:
 
 
 def ensure_demo_songs():
-    """Download lagu demo kalau file MP3-nya belum ada (misal pas deploy
+    """Download lagu kalau file MP3-nya belum ada (misal pas deploy
     dari GitHub, karena file biner MP3 tidak ikut ter-upload).
-    Lagu demo dari SoundHelix, gratis buat contoh."""
+    Tiap lagu boleh punya "url" sendiri di library.json; kalau tidak ada,
+    pakai pola SoundHelix."""
     for t in LIBRARY:
         fn = t.get("file") or ""
         if not fn.lower().endswith(".mp3"):
@@ -83,10 +84,10 @@ def ensure_demo_songs():
         path = os.path.join(MUSIC_DIR, fn)
         if os.path.exists(path):
             continue
-        url = f"https://www.soundhelix.com/examples/mp3/{fn}"
+        url = t.get("url") or f"https://www.soundhelix.com/examples/mp3/{fn}"
         try:
             os.makedirs(MUSIC_DIR, exist_ok=True)
-            print(f"   Download lagu demo: {fn} ...")
+            print(f"   Download lagu: {fn} ...")
             urllib.request.urlretrieve(url, path)
             print(f"   OK: {fn} ({os.path.getsize(path)} bytes)")
         except Exception as e:
@@ -167,6 +168,15 @@ def handle_command(user, message):
             return "Ketik judulnya juga, contoh: !play SoundHelix Song 1"
         t = find_track(arg)
         if not t:
+            # Kalau yang diketik nama genre (misal "!play dangdut koplo"),
+            # putar satu lagu acak dari genre itu.
+            pool = [x for x in LIBRARY if x.get("genre", "").lower() == arg.lower()]
+            if pool:
+                t = random.choice(pool)
+                with state_lock:
+                    song_queue.append(t)
+                    pos = len(song_queue)
+                return f"🎵 Genre {arg}: {track_label(t)} — request dari {user} (antrean #{pos})"
             titles = ", ".join(x["title"] for x in LIBRARY)
             return f"Lagu '{arg}' nggak ketemu di library. Yang ada: {titles}. Ketik !library buat liat semua."
         with state_lock:
@@ -261,7 +271,8 @@ def play_track(t):
         # stream file MP3 mentah, dipacing real-time sesuai bitrate.
         print(f"   ffmpeg tidak ditemukan, streaming mentah: {t['file']}")
         chunk_bytes = 8192
-        pace = (chunk_bytes * 8) / max(BITRATE * 1000, 1)
+        track_kbps = int(t.get("bitrate_kbps") or BITRATE)
+        pace = (chunk_bytes * 8) / max(track_kbps * 1000, 1)
         with open(path, "rb") as f:
             while not skip_event.is_set():
                 start = time.time()
@@ -441,6 +452,8 @@ if __name__ == "__main__":
     print(f"   Buka : http://localhost:{PORT}/")
     print(f"   Stream IMVU (lokal, ganti https pas deploy): http://localhost:{PORT}/stream")
     print("   Berhenti: Ctrl+C")
-    ensure_demo_songs()
+    # Download lagu yang belum ada di background, supaya HTTP server
+    # langsung jalan dan healthcheck Railway tidak timeout.
+    threading.Thread(target=ensure_demo_songs, daemon=True).start()
     threading.Thread(target=producer_loop, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
