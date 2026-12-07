@@ -87,7 +87,7 @@ Semua diteruskan ke radio server, balasannya sama kayak di dashboard:
 Plus: avatar otomatis nyapa orang yang masuk room, dan bisa diajak
 ngobrol bebas (asisten AI) — lihat bagian "Ngobrol bebas (AI)" di bawah.
 
-## Merintah avatar (duduk, ganti outfit) — cuma buat yang diizinin
+## Merintah avatar (duduk, ganti outfit, pindah room) — cuma buat yang diizinin
 
 Yang boleh merintah bot diatur di variable **`BOT_ADMINS`** (username
 ATAU cid IMVU, pisah koma — contoh: `iCil,temanlo`). Default-nya `iCil`.
@@ -101,16 +101,27 @@ dibisikin: "Maaf bosque, perintah itu cuma buat yang diizinin."
 !outfit           liat daftar outfit akun bot
 !outfit <nama>    ganti ke outfit itu (nama atau nomor dari daftar)
 !admin            liat siapa saja yang boleh merintah bot
+!room <id/link>   pindah bot ke room lain (id room atau link room-nya)
+!pulang           balik bot ke room CIMOL GOBLOG
 ```
 
 Catatan:
 - **Ganti outfit** pakai outfit yang sudah disimpan di akun bot
   (iDenis). Simpan dulu outfit-nya lewat aplikasi IMVU, baru bot bisa
   memakainya. `!outfit` menampilkan daftarnya.
-- **Duduk** masih percobaan: bot baca denah room buat cari kursi
-  kosong, lalu duduk di situ. Kalau di room lo tidak ada kursi yang
-  bisa diduduki bot, dia bakal bilang begitu — cek log Railway
-  (baris `🪑 Scene room...`) buat lihat denah yang kebaca.
+- **Duduk**: bot ambil daftar furnitur room dari relasi furniture di
+  scene room, hitung kursinya dari stance di file aset tiap furnitur,
+  lalu duduk di kursi kosong pertama. Kalau di room lo tidak ada kursi
+  yang bisa diduduki bot, dia bakal bilang begitu — cek log Railway
+  (baris `🪑 Furnitur di room...`) buat lihat furnitur yang ketemu.
+- **Pindah room** (`!room`): bot masuk ke room tujuan dulu, kalau
+  berhasil baru keluar dari room lama. Bisa juga lewat DM/whisper ke
+  bot, jadi admin bisa manggil bot dari mana saja. Syaratnya: room
+  tujuan harus bisa dimasuki akun iDenis (public, atau iDenis sudah
+  di-invite kalau private). Musik di room baru cuma bunyi kalau owner
+  room itu paste URL stream ke setting Media → Radio Streaming
+  room-nya. `!pulang` balik ke room rumah (default room pertama di
+  `IMVU_ROOM_ID`; bisa diubah lewat variable `HOME_ROOM_ID`).
 - Nambah orang ke daftar: ubah `BOT_ADMINS` di Variables Railway
   (service imvu-avatar-bot) lalu deploy ulang service itu.
 

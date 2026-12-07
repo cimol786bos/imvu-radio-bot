@@ -33,10 +33,13 @@
  *   IMVU_PASSWORD   password akun BOT
  *   IMVU_ROOM_ID    id room, misal 123456-1 (boleh beberapa, pisah koma)
  *                   id ini ujung dari URL room IMVU lo
+ *   HOME_ROOM_ID    (opsional) room "rumah" buat !pulang; default room
+ *                   pertama di IMVU_ROOM_ID
  *   RADIO_URL       alamat radio server, default http://localhost:8000
  *   BOT_ADMINS      username ATAU cid IMVU yang boleh merintah bot
- *                   (duduk, berdiri, ganti outfit), pisah koma.
- *                   Default: iCil. Perintah musik tetap buat semua orang.
+ *                   (duduk, berdiri, ganti outfit, pindah/pulang room),
+ *                   pisah koma. Default: iCil. Perintah musik tetap buat
+ *                   semua orang.
  *   BOT_PREFIX      awalan perintah, default !
  */
 import { Bot } from '@imvu/bot';
@@ -69,6 +72,33 @@ function isBotAdmin(user) {
   const name = (user.username || '').toLowerCase();
   const id = String(user.id ?? '');
   return BOT_ADMINS.some((a) => a.toLowerCase() === name || a === id);
+}
+
+// Room "rumah" bot — tempat dia pulang kalau disuruh !pulang. Default:
+// room pertama di IMVU_ROOM_ID (CIMOL GOBLOG).
+const HOME_ROOM_ID = process.env.HOME_ROOM_ID || (process.env.IMVU_ROOM_ID || '').split(',')[0]?.trim() || '';
+// Room yang sedang ditempati bot — berubah kalau admin nyuruh pindah
+// (!room) atau pulang (!pulang). Watchdog menjaga room ini, bukan
+// daftar awal dari .env, supaya bot tidak balik sendiri ke room lama.
+let currentRoomIds = (process.env.IMVU_ROOM_ID || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+// Ambil id room (bentuk 123456-7) dari id polos atau link room IMVU.
+function parseRoomId(text) {
+  if (!text) return null;
+  const m = text.match(/(\d+-\d+)/);
+  return m ? m[1] : null;
+}
+
+// Pindah bot ke room lain: masuk room baru dulu, kalau berhasil baru
+// keluar dari room lama. Balik BotRoom tujuan.
+async function moveBotToRoom(bot, targetId) {
+  const target = await bot.join(targetId);
+  const others = [...bot.rooms.keys()].filter((id) => id !== target.id);
+  for (const id of others) {
+    try { await bot.leave(id); } catch (e) { console.error(`gagal keluar dari ${id}:`, e.message); }
+  }
+  currentRoomIds = [target.id];
+  return target;
 }
 
 // Daftar outfit yang disimpan akun bot (cache 5 menit).
@@ -195,6 +225,45 @@ function registerControlCommands(bot) {
   bot.command('admin', { ...adminOnly, description: 'Lihat siapa saja yang boleh merintah bot', sources: ['room'] }, async (ctx) => {
     await ctx.reply(`Yang boleh merintah gue: ${BOT_ADMINS.join(', ')}.`);
   });
+  // Pindah room: admin nyuruh bot masuk ke room orang lain pakai id/link
+  // room. Bisa juga lewat DM/whisper, jadi admin bisa manggil bot dari
+  // mana saja. Musik tetap dari radio yang sama — owner room tujuan
+  // harus paste URL stream ke setting Media → Radio Streaming room-nya,
+  // dan akun iDenis harus bisa masuk ke room itu (public / sudah di-invite).
+  const moveSources = { sources: ['room', 'conversation'] };
+  bot.command('room', { ...adminOnly, ...moveSources, description: 'Pindah bot ke room lain: !room <id room / link room> (khusus yang diizinin)', aliases: ['join', 'pindah', 'masuk'] }, async (ctx) => {
+    try {
+      const targetId = parseRoomId((ctx.argText || '').trim());
+      if (!targetId) { await ctx.reply('Kasih id room-nya, bosque. Contoh: !room 297943180-227 atau paste link room-nya.'); return; }
+      if (ctx.bot.rooms.has(targetId) && ctx.bot.rooms.size === 1) {
+        await ctx.reply('Gue udah di room itu, bosque 🎵');
+        return;
+      }
+      await ctx.reply('Siap bosque, gue OTW ke room itu... 🎵');
+      const target = await moveBotToRoom(ctx.bot, targetId);
+      await target.say(`Halo bosque! Gue cilok, udah masuk room ini 🎵 Ketik !help buat liat perintah musiknya.`);
+      console.log(`🚪 Bot pindah ke room: ${target.name || targetId} (${target.id})`);
+    } catch (e) {
+      console.error('!room gagal:', e.message);
+      await ctx.reply('⚠️ Gagal masuk room itu, bosque — mungkin room-nya private / penuh / id-nya salah. Pastikan akun iDenis udah di-invite ke room itu.');
+    }
+  });
+  bot.command('pulang', { ...adminOnly, ...moveSources, description: 'Balik bot ke room CIMOL GOBLOG (khusus yang diizinin)', aliases: ['home', 'balik'] }, async (ctx) => {
+    try {
+      if (!HOME_ROOM_ID) { await ctx.reply('Room rumah belum disetting, bosque.'); return; }
+      if (ctx.bot.rooms.has(HOME_ROOM_ID) && ctx.bot.rooms.size === 1) {
+        await ctx.reply('Gue udah di rumah, bosque 🎵');
+        return;
+      }
+      await ctx.reply('Siap bosque, gue pulang ke CIMOL GOBLOG... 🎵');
+      const target = await moveBotToRoom(ctx.bot, HOME_ROOM_ID);
+      await target.say(`Halo bosque! Gue cilok, udah balik ke rumah 🎵`);
+      console.log(`🏠 Bot pulang ke room: ${target.name || HOME_ROOM_ID} (${target.id})`);
+    } catch (e) {
+      console.error('!pulang gagal:', e.message);
+      await ctx.reply('⚠️ Gagal pulang, bosque — coba lagi sebentar ya.');
+    }
+  });
 }
 
 // Bot membalas kalau diajak ngobrol: dibisik (whisper), di-DM, disebut
@@ -203,7 +272,7 @@ function registerControlCommands(bot) {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> (pindah ke room lain), !pulang (balik ke CIMOL GOBLOG). Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -310,6 +379,21 @@ if (process.argv.includes('--test')) {
     const ok = isBotAdmin({ username: name, id });
     console.log(`  ${name} (cid ${id}): ${ok ? 'BOLEH' : 'tidak boleh'} ${ok === expect ? '✅' : '❌ (harusnya ' + (expect ? 'BOLEH' : 'tidak boleh') + ')'}`);
   }
+
+  // Tes perintah pindah/pulang room (tanpa login IMVU): parsing id room.
+  console.log('\n--- Tes !room / !pulang (parsing id room) ---');
+  for (const [input, expect] of [
+    ['297943180-227', '297943180-227'],
+    ['https://www.imvu.com/rooms/297943180-227', '297943180-227'],
+    ['https://api.imvu.com/room/room-297943180-227', '297943180-227'],
+    ['room-123-4', '123-4'],
+    ['nggak ada id', null],
+    ['', null],
+  ]) {
+    const got = parseRoomId(input);
+    console.log(`  "${input}" -> ${got} ${got === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
+  }
+  console.log(`  Room rumah (HOME_ROOM_ID): ${HOME_ROOM_ID || '(belum disetting)'}`);
   process.exit(0);
 }
 
@@ -454,7 +538,7 @@ async function runBotForever() {
       bot.on('error', (error, source) => console.error(`error${source ? ` di ${source.name}` : ''}:`, error.message));
 
       await bot.start();
-      const { joined, failed } = await bot.joinAll(roomIds);
+      const { joined, failed } = await bot.joinAll(currentRoomIds);
       console.log(`✅ Avatar bot masuk ${joined.length} room: ${joined.map((r) => r.name).join(', ') || '-'}`);
       for (const { target, error } of failed) {
         console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
@@ -483,7 +567,7 @@ async function runBotForever() {
       let giveUp = null;
       const waitForDrop = new Promise((resolve) => { giveUp = resolve; });
       const watchdog = setInterval(() => {
-        const missing = roomIds.filter((id) => !bot.rooms.has(id));
+        const missing = currentRoomIds.filter((id) => !bot.rooms.has(id));
         if (missing.length === 0) { failStreak = 0; return; }
         console.log(`👀 Watchdog: bot nggak ada di ${missing.join(', ')}, masuk lagi...`);
         bot.joinAll(missing).then(({ failed: f }) => {
