@@ -91,6 +91,7 @@ function parseRoomId(text) {
 
 // Perintah pindah/pulang pakai bahasa natural, tanpa "!":
 //   "cilok masuk room 297943180-227" / "cilok masuk ke room <link>"
+//   "cilok gas room 297943180-227" / "cilok gas ke room <link>"
 //   "cilok pulang" / "cilok balik ke rumah"
 // Balik { type: 'room', roomId } / { type: 'home' } / { type: 'room-noid' }
 // atau null kalau bukan perintah pindah.
@@ -99,7 +100,7 @@ function parseMoveCommand(text) {
   const m = t.match(/^(?:cilok|dj\s*bro|djbro)\s+(.*)$/i);
   if (!m) return null;
   const rest = m[1].trim();
-  const mm = rest.match(/^(?:masuk|pindah|join)\s+(?:ke\s+)?room\s*(.*)$/i);
+  const mm = rest.match(/^(?:masuk|pindah|join|gas)\s+(?:ke\s+)?room\s*(.*)$/i);
   if (mm) {
     const roomId = parseRoomId(mm[1] || '');
     return roomId ? { type: 'room', roomId } : { type: 'room-noid' };
@@ -397,7 +398,7 @@ function registerControlCommands(bot) {
   // harus paste URL stream ke setting Media → Radio Streaming room-nya,
   // dan akun iDenis harus bisa masuk ke room itu (public / sudah di-invite).
   const moveSources = { sources: ['room', 'conversation'] };
-  bot.command('room', { ...adminOnly, ...moveSources, description: 'Pindah bot ke room lain: !room <id room / link room> (khusus yang diizinin)', aliases: ['join', 'pindah', 'masuk'] }, async (ctx) => {
+  bot.command('room', { ...adminOnly, ...moveSources, description: 'Pindah bot ke room lain: !room <id room / link room> (khusus yang diizinin)', aliases: ['join', 'pindah', 'masuk', 'gas'] }, async (ctx) => {
     try {
       const targetId = parseRoomId((ctx.argText || '').trim());
       if (!targetId) { await ctx.reply('Kasih id room-nya, bosque. Contoh: !room 297943180-227 atau paste link room-nya.'); return; }
@@ -424,7 +425,7 @@ function registerControlCommands(bot) {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> atau "cilok masuk room <id room>" (pindah ke room lain — begitu sampai, bot langsung pakai outfit no. 2), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> atau "cilok gas room <id room>" (pindah ke room lain — begitu sampai, bot langsung pakai outfit no. 2), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -553,6 +554,9 @@ if (process.argv.includes('--test')) {
     ['cilok masuk room 297943180-227', 'room:297943180-227'],
     ['cilok masuk ke room https://www.imvu.com/rooms/297943180-227', 'room:297943180-227'],
     ['cilok pindah room 123-4', 'room:123-4'],
+    ['cilok gas room 297943180-227', 'room:297943180-227'],
+    ['cilok gas ke room https://www.imvu.com/rooms/297943180-227', 'room:297943180-227'],
+    ['cilok gas room', 'room-noid'],
     ['cilok pulang', 'home'],
     ['cilok balik ke rumah', 'home'],
     ['cilok masuk room', 'room-noid'],

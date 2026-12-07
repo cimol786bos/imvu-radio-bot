@@ -109,6 +109,8 @@ dibisikin: "Maaf bosque, perintah itu cuma buat yang diizinin."
 Atau pakai bahasa natural (tanpa `!`, cukup sebut bot-nya):
 
 ```
+cilok gas room 297943180-227
+cilok gas room <link room>
 cilok masuk room 297943180-227
 cilok masuk room <link room>
 cilok pulang
@@ -144,7 +146,7 @@ Catatan:
   `cilok tendang <nama>` bisa jalan. Bot tidak bisa nendang dirinya
   sendiri atau sesama admin. Kalau nama yang diketik mirip beberapa
   orang, bot bakal minta nama lengkapnya.
-- **Pindah room** (`!room` / `cilok masuk room ...`): bot masuk ke room
+- **Pindah room** (`!room` / `cilok gas room ...` / `cilok masuk room ...`): bot masuk ke room
   tujuan dulu, kalau berhasil baru keluar dari room lama. Begitu sampai
   di room tujuan, bot langsung ganti ke **outfit no. 2** (diam-diam,
   tanpa ngomong di room orang) — kalau outfit no. 2 belum ada di daftar
