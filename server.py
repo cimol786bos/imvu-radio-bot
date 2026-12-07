@@ -63,6 +63,16 @@ HOST = CONFIG.get("host", "0.0.0.0")
 BITRATE = int(CONFIG.get("bitrate_kbps", 128))
 
 LIBRARY = load_json(os.path.join(BASE, "library.json"), [])
+
+
+def save_library():
+    """Simpan LIBRARY ke library.json (dipakai kalau ada lagu baru dari
+    URL, supaya tetap ada setelah restart/redeploy)."""
+    try:
+        with open(os.path.join(BASE, "library.json"), "w", encoding="utf-8") as f:
+            json.dump(LIBRARY, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"   ⚠️ Gagal simpan library.json: {e}")
 # Lengkapi library otomatis dari file MP3 yang ada, kalau library.json kosong
 if not LIBRARY:
     for fn in sorted(os.listdir(MUSIC_DIR)):
@@ -219,6 +229,16 @@ def ensure_demo_songs():
         url = t.get("url") or f"https://www.soundhelix.com/examples/mp3/{fn}"
         try:
             os.makedirs(MUSIC_DIR, exist_ok=True)
+            if "youtube.com" in url or "youtu.be" in url:
+                # Lagu dari YouTube: download ulang pakai yt-dlp, karena
+                # link audio YouTube tidak bisa di-download langsung.
+                vid_m = YT_URL_RE.search(url)
+                if vid_m:
+                    print(f"   Download lagu YouTube: {fn} ...")
+                    download_youtube_mp3(vid_m.group(1))
+                else:
+                    print(f"   Skip {fn}: link YouTube tidak bisa dibaca")
+                continue
             print(f"   Download lagu: {fn} ...")
             urllib.request.urlretrieve(url, path)
             print(f"   OK: {fn} ({os.path.getsize(path)} bytes)")
@@ -660,6 +680,140 @@ def youtube_stream_and_queue(query, user):
         YT_PENDING.pop(query.lower(), None)
 
 
+# ---- Tambah lagu ke library dari URL (dipakai dashboard) ----
+YT_URL_RE = re.compile(r"(?:youtube\.com/(?:watch\?[^#]*v=|embed/|shorts/|v/)|youtu\.be/)([A-Za-z0-9_-]{11})")
+# Status download lagu dari URL: {file: {"status": "downloading"|"done"|"failed", "track": {...}, "error": str|None}}
+URL_ADD_JOBS = {}
+
+
+def download_youtube_mp3(vid):
+    """Download audio YouTube jadi music/yt-<vid>.mp3 (pakai yt-dlp +
+    ffmpeg, sama seperti !play dari YouTube). Balik path-nya kalau
+    berhasil, None kalau gagal. Kalau file sudah ada, langsung dipakai."""
+    fname = f"yt-{vid}.mp3"
+    path = os.path.join(MUSIC_DIR, fname)
+    if os.path.exists(path):
+        return path
+    os.makedirs(MUSIC_DIR, exist_ok=True)
+    print(f"🔍 YouTube: download '{vid}' ...")
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
+           "-f", "bestaudio", "--extract-audio",
+           "--audio-format", "mp3", "--audio-quality", "128K",
+           "-o", os.path.join(MUSIC_DIR, f"yt-{vid}.%(ext)s"),
+           f"https://www.youtube.com/watch?v={vid}"]
+    if FFMPEG_EXE:
+        cmd += ["--ffmpeg-location", FFMPEG_EXE]
+    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300)
+    return path if os.path.exists(path) else None
+
+
+def download_direct_mp3(url, fname, max_mb=25):
+    """Download file MP3 langsung dari URL, maksimal 25MB. Balik path-nya
+    kalau berhasil, None kalau gagal. Kalau file sudah ada, langsung dipakai."""
+    path = os.path.join(MUSIC_DIR, fname)
+    if os.path.exists(path):
+        return path
+    os.makedirs(MUSIC_DIR, exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        total = 0
+        with open(path, "wb") as f:
+            while True:
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_mb * 1024 * 1024:
+                    raise ValueError(f"file lebih dari {max_mb}MB")
+                f.write(chunk)
+    if os.path.getsize(path) < 1024:
+        raise ValueError("file terlalu kecil / bukan MP3")
+    return path
+
+
+def youtube_meta_from_url(url):
+    """Ambil metadata (vid, judul, uploader, durasi) dari link YouTube
+    pakai yt-dlp --dump-json. Balik dict atau None kalau tidak bisa dibaca."""
+    try:
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
+               "--dump-json", "--no-download", url]
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        if out.returncode != 0:
+            return None
+        d = json.loads(out.stdout.strip().splitlines()[0])
+        return {"vid": d.get("id"), "title": d.get("title") or url,
+                "artist": d.get("uploader") or d.get("channel") or "YouTube",
+                "duration": d.get("duration")}
+    except Exception as e:
+        print(f"   ⚠️ Gagal baca metadata YouTube {url}: {e}")
+        return None
+
+
+def start_url_add(url, genre=None, title_override=None, artist_override=None):
+    """Validasi cepat + ambil metadata, lalu download di background thread
+    (supaya HTTP tidak nunggu ±1 menit). Balik (ok, payload) buat jawaban
+    HTTP langsung. Status download bisa dicek di URL_ADD_JOBS."""
+    url = (url or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return False, {"error": "URL harus diawali http:// atau https://"}
+    yt = YT_URL_RE.search(url)
+    if yt:
+        vid = yt.group(1)
+        fname = f"yt-{vid}.mp3"
+        with state_lock:
+            if any(t.get("file") == fname for t in LIBRARY):
+                return False, {"error": "Lagu ini sudah ada di library."}
+        meta = youtube_meta_from_url(url)
+        if not meta:
+            return False, {"error": "Link YouTube tidak bisa dibaca. Coba link lain."}
+        if meta.get("duration") and meta["duration"] > 900:
+            return False, {"error": f"Lagunya kepanjangan ({meta['duration'] // 60} mnt, maks 15 mnt)."}
+        track = {"title": title_override or meta["title"],
+                 "artist": artist_override or meta["artist"],
+                 "genre": genre or "youtube",
+                 "file": fname, "url": url, "bitrate_kbps": 128}
+        URL_ADD_JOBS[fname] = {"status": "downloading", "track": track, "error": None}
+        threading.Thread(target=_url_add_worker, args=(fname, "youtube", vid, track), daemon=True).start()
+        return True, {"status": "downloading", "track": track}
+    # Link MP3 langsung (bukan YouTube).
+    if not url.lower().split("?")[0].endswith(".mp3"):
+        return False, {"error": "Link harus YouTube atau file MP3 langsung (.mp3)."}
+    base = re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.basename(urlparse(url).path) or "lagu.mp3")
+    if not base.lower().endswith(".mp3"):
+        base += ".mp3"
+    fname = f"url-{base}"
+    with state_lock:
+        if any(t.get("file") == fname for t in LIBRARY):
+            return False, {"error": "Lagu ini sudah ada di library."}
+    track = {"title": title_override or os.path.splitext(base)[0].replace("_", " ").replace("-", " "),
+             "artist": artist_override or "Unknown",
+             "genre": genre or "pop",
+             "file": fname, "url": url, "bitrate_kbps": 128}
+    URL_ADD_JOBS[fname] = {"status": "downloading", "track": track, "error": None}
+    threading.Thread(target=_url_add_worker, args=(fname, "direct", url, track), daemon=True).start()
+    return True, {"status": "downloading", "track": track}
+
+
+def _url_add_worker(key, kind, src, track):
+    """Download di background; kalau berhasil, masukkan ke LIBRARY dan
+    simpan library.json supaya tetap ada setelah restart/redeploy."""
+    job = URL_ADD_JOBS.get(key)
+    try:
+        path = download_youtube_mp3(src) if kind == "youtube" else download_direct_mp3(src, track["file"])
+        if not path:
+            raise RuntimeError("download gagal")
+        with state_lock:
+            if not any(t.get("file") == track["file"] for t in LIBRARY):
+                LIBRARY.append(track)
+        save_library()
+        job["status"] = "done"
+        print(f"✅ Lagu baru dari URL masuk library: {track_label(track)}")
+    except Exception as e:
+        job["status"] = "failed"
+        job["error"] = str(e)
+        print(f"❌ Tambah lagu dari URL gagal ({track['title']}): {e}")
+
+
 def youtube_download_and_queue(query, user):
     """Jalan di background thread: cari di YouTube, download MP3-nya,
     masukkan ke library + antrean. Dipanggil dari !play / !yt.
@@ -676,16 +830,8 @@ def youtube_download_and_queue(query, user):
         fname = f"yt-{vid}.mp3"
         path = os.path.join(MUSIC_DIR, fname)
         if not os.path.exists(path):
-            os.makedirs(MUSIC_DIR, exist_ok=True)
             print(f"🔍 YouTube: download '{title}' ...")
-            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
-                   "-f", "bestaudio", "--extract-audio",
-                   "--audio-format", "mp3", "--audio-quality", "128K",
-                   "-o", os.path.join(MUSIC_DIR, f"yt-{vid}.%(ext)s"),
-                   f"https://www.youtube.com/watch?v={vid}"]
-            if FFMPEG_EXE:
-                cmd += ["--ffmpeg-location", FFMPEG_EXE]
-            subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300)
+            download_youtube_mp3(vid)
             print(f"✅ YouTube: '{title}' selesai download.")
         track = {"title": title, "artist": "YouTube", "genre": "youtube",
                  "file": fname, "bitrate_kbps": 128}
@@ -1051,6 +1197,17 @@ class Handler(BaseHTTPRequestHandler):
             with state_lock:
                 song_queue.clear()
             return self._json({"reply": "Antrean dikosongkan."})
+        if path == "/api/library/add":
+            # Tambah lagu ke library dari URL (YouTube atau MP3 langsung).
+            # Download jalan di background; cek statusnya di /api/library/add/status.
+            ok, payload = start_url_add(body.get("url", ""), body.get("genre"),
+                                        body.get("title"), body.get("artist"))
+            return self._json({"ok": ok, **payload}, code=200 if ok else 400)
+        if path == "/api/library/add/status":
+            job = URL_ADD_JOBS.get((body.get("file") or ""))
+            if not job:
+                return self._json({"ok": False, "error": "tidak ada job itu"}, code=404)
+            return self._json({"ok": True, "status": job["status"], "track": job["track"], "error": job.get("error")})
         self.send_error(404, "Not found")
 
     def do_OPTIONS(self):
