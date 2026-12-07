@@ -85,44 +85,60 @@ async function listOutfits(client) {
   return outfitCache;
 }
 
-// Cari kursi kosong di room: baca denah (scene) room lewat REST, lalu
-// buang kursi yang sudah diduduki orang lain. Balik { furniId, seatNumber }
-// atau null kalau tidak ketemu. Skema scene-nya IMVU bisa berubah, jadi
-// kuncinya di-log supaya bisa diperbaiki dari log Railway.
-function findSeatsInScene(node, out = []) {
-  if (!node || typeof node !== 'object') return out;
-  if (Array.isArray(node)) { for (const it of node) findSeatsInScene(it, out); return out; }
-  const furniId = node.furni_id ?? node.furniId ?? node.furniture_id;
-  const seats = node.seat_count ?? node.seats ?? node.num_seats ?? node.seatCount;
-  if (furniId != null && typeof seats === 'number' && seats > 0) {
-    out.push({ furniId: String(furniId), seatCount: seats });
+// Jumlah kursi sebuah furnitur = jumlah stance di file aset furnitur itu.
+// Cache per product_id 5 menit, karena aset sama untuk semua instance.
+const seatCountCache = new Map();
+
+async function seatCountForFurniture(furni) {
+  const pid = furni.product_id ?? furni.productId;
+  const cached = pid != null ? seatCountCache.get(String(pid)) : null;
+  if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.count;
+  let count = 0;
+  try {
+    const res = await fetch(furni.asset_url, { signal: AbortSignal.timeout(10000) });
+    const asset = await res.json();
+    for (const obj of asset?.objects ?? []) {
+      for (const a of Object.values(obj?.actions ?? {})) {
+        if (a?.type === 'stance') count++;
+      }
+    }
+  } catch (e) {
+    console.log(`🪑 Aset furnitur ${furni.instance_id} tidak bisa dibaca (${e.message}), pakai tebakan 4 kursi.`);
   }
-  if (Array.isArray(node.seats)) {
-    // seats sebagai daftar: tiap entri satu kursi
-    const id = furniId ?? node.id ?? node.product_id;
-    if (id != null) out.push({ furniId: String(id), seatCount: node.seats.length });
-  }
-  for (const v of Object.values(node)) findSeatsInScene(v, out);
-  return out;
+  if (!count) count = 4; // fallback: coba kursi 1-4
+  if (pid != null) seatCountCache.set(String(pid), { count, at: Date.now() });
+  return count;
 }
 
+// Cari kursi kosong di room: daftar furnitur diambil dari relasi furniture
+// di scene room, jumlah kursi tiap furnitur dihitung dari stances di file
+// asetnya, lalu buang kursi yang sudah diduduki orang lain.
+// Balik { furniId, seatNumber } atau null kalau tidak ketemu.
 async function findFreeSeat(ctx) {
   const room = ctx.source;
   const sceneUrl = room.room?.relations?.scene;
   if (!sceneUrl) return null;
   const scene = await ctx.bot.client.rest.resource(sceneUrl);
-  const keys = scene?.data ? Object.keys(scene.data) : [];
-  console.log('🪑 Scene room, kunci atas:', keys.join(', ') || '(kosong)');
-  const furnitures = findSeatsInScene(scene?.data);
-  console.log(`🪑 Furnitur berkursi ketemu: ${furnitures.length}`);
+  const furnitureUrl = scene?.relations?.furniture;
+  if (!furnitureUrl) {
+    console.log('🪑 Scene tidak punya relasi furniture.');
+    return null;
+  }
+  const col = await ctx.bot.client.rest.collection(furnitureUrl);
+  const items = (col.items || []).map((it) => it.data).filter(Boolean);
+  console.log(`🪑 Furnitur di room: ${items.length}`);
   const occupied = new Set(
     [...room.participants.values()]
       .filter((p) => p.seatFurniId && p.seatNumber)
       .map((p) => `${p.seatFurniId}:${p.seatNumber}`),
   );
-  for (const f of furnitures) {
-    for (let n = 1; n <= f.seatCount; n++) {
-      if (!occupied.has(`${f.furniId}:${n}`)) return { furniId: f.furniId, seatNumber: n };
+  for (const furni of items) {
+    const furniId = furni.instance_id ?? furni.instanceId;
+    if (furniId == null) continue;
+    const count = await seatCountForFurniture(furni);
+    console.log(`🪑 Furnitur ${furniId} (${furni.product_id}): ${count} kursi.`);
+    for (let n = 1; n <= count; n++) {
+      if (!occupied.has(`${furniId}:${n}`)) return { furniId: String(furniId), seatNumber: n };
     }
   }
   return null;
