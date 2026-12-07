@@ -98,7 +98,13 @@ FFMPEG_EXE = _find_ffmpeg()
 # Cara kerja: binary Rust bgutil-pot jalan sebagai server di
 # localhost:4416, plugin yt-dlp-nya (di bgutil-plugin.zip) otomatis
 # meminta token ke server itu setiap yt-dlp dipanggil.
-POT_BIN = os.path.join(BASE, "bgutil-pot")
+# CATATAN: binary sengaja bernama bgutil-pot-bin (BUKAN bgutil-pot).
+# Plugin yt-dlp punya provider CLI yang mencari file bernama 'bgutil-pot'
+# di folder kerja: kalau file itu ada tapi tidak di PATH, yt-dlp CRASH
+# (FileNotFoundError) sebelum provider HTTP sempat dipakai. Dengan nama
+# lain, provider CLI itu dilewati dengan bersih dan provider HTTP yang
+# jalan.
+POT_BIN = os.path.join(BASE, "bgutil-pot-bin")
 POT_BIN_URL = ("https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs"
                "/releases/latest/download/bgutil-pot-linux-x86_64")
 POT_PLUGIN_ZIP = os.path.join(BASE, "bgutil-plugin.zip")
@@ -131,6 +137,43 @@ def _ytdlp_plugin_args():
     return ["--plugin-dirs", BASE] if os.path.exists(POT_PLUGIN_ZIP) else []
 
 
+def _pot_self_test():
+    """Tes sekali setelah provider nyala: minta token + ambil URL audio
+    lagu tes pakai yt-dlp -v, lalu catat hasilnya di log. Ini yang
+    membuktikan apakah PO-token benar-benar dipakai di server ini."""
+    try:
+        # 1. Minta token langsung ke provider.
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{POT_PORT}/get_pot",
+            data=json.dumps({"content_binding": "UtjFu8c_goE"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        tok = data.get("poToken", "")
+        print(f"   POT self-test: token dari provider panjang {len(tok)}.")
+        if not tok:
+            print("   POT self-test: provider tidak mengembalikan token.")
+            return
+        # 2. Ambil URL audio pakai yt-dlp -v (plugin aktif) dan lihat
+        # apakah provider bgutil:http terdaftar + URL ketemu.
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + _ytdlp_plugin_args() + [
+            "-v", "-f", "bestaudio[ext=m4a]/bestaudio/best", "--get-url",
+            "https://www.youtube.com/watch?v=UtjFu8c_goE"]
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        stderr = out.stderr or ""
+        pot_line = [l for l in stderr.splitlines() if "[pot]" in l and "Providers:" in l]
+        url = [l for l in (out.stdout or "").splitlines() if l.startswith("http")]
+        print(f"   POT self-test: {pot_line[0].strip() if pot_line else 'baris [pot] tidak ketemu'}")
+        print(f"   POT self-test: URL audio {'KETEMU' if url else 'KOSONG'} "
+              f"(yt-dlp exit {out.returncode}).")
+        if not url:
+            tail = [l for l in stderr.splitlines() if "ERROR" in l or "Sign in" in l][:3]
+            for l in tail:
+                print(f"   POT self-test err: {l.strip()[:160]}")
+    except Exception as e:
+        print(f"   POT self-test gagal: {e}")
+
+
 def ensure_pot_provider():
     """Jalan di background: download binary + plugin PO-token, jalankan
     server-nya di localhost:4416."""
@@ -154,6 +197,7 @@ def ensure_pot_provider():
             time.sleep(1)
             if _pot_ping():
                 print(f"   ✅ PO-token provider siap di 127.0.0.1:{POT_PORT} (pid {proc.pid}).")
+                threading.Thread(target=_pot_self_test, daemon=True).start()
                 return
         print("   ⚠️ PO-token provider tidak menjawab /ping.")
     except Exception as e:
@@ -305,6 +349,11 @@ def youtube_audio_url(vid, player_client=None):
                "--get-url", f"https://www.youtube.com/watch?v={vid}"]
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
     url = (out.stdout or "").strip().splitlines()
+    if not url:
+        err = [l.strip() for l in (out.stderr or "").splitlines()
+               if "ERROR" in l or "Sign in" in l][:2]
+        if err:
+            print(f"   ytdlp get-url ({player_client or 'default'}) kosong: {' | '.join(err)[:200]}")
     return url[0].strip() if url else ""
 
 

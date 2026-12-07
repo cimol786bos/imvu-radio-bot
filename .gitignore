@@ -3,7 +3,7 @@ node_modules/
 logs/
 __pycache__/
 music/*.mp3
-bgutil-pot
+bgutil-pot-bin
 bgutil-plugin.zip
 cookies.txt
 yt_cache.json
