@@ -165,30 +165,66 @@ def pick_autodj():
     return random.choice(choices)
 
 
-# ---- YouTube: cari + download lagu yang tidak ada di library ----
+# ---- YouTube: cari + stream langsung lagu yang tidak ada di library ----
 YT_PENDING = {}  # query (lower) -> True, biar tidak dobel download
+YT_CACHE_FILE = os.path.join(BASE, "yt_cache.json")
+YT_CACHE = load_json(YT_CACHE_FILE, {})  # query -> {vid,title,duration,url,at}
+
+
+def _save_yt_cache():
+    try:
+        with open(YT_CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(YT_CACHE, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def youtube_audio_url(vid):
+    """Ambil link audio langsung sebuah video YouTube (tanpa download)."""
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist",
+           "-f", "bestaudio[ext=m4a]/bestaudio/best",
+           "--get-url", f"https://www.youtube.com/watch?v={vid}"]
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    url = (out.stdout or "").strip().splitlines()
+    return url[0].strip() if url else ""
 
 
 def youtube_search(query):
     """Cari di YouTube, kembalikan (video_id, judul, durasi_detik,
     url_audio_langsung) hasil pertama, atau None kalau tidak ketemu /
-    gagal. url_audio_langsung adalah link file audio YouTube yang bisa
-    di-stream langsung tanpa download (ffmpeg yang membacanya)."""
-    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist",
-           "-f", "bestaudio[ext=m4a]/bestaudio/best",
-           "--print", "%(id)s|%(title)s|%(duration)s|%(url)s", f"ytsearch1:{query}"]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    gagal. Pakai --flat-playlist supaya cepat (2 detik, bukan puluhan
+    detik): search-nya cuma ambil id/judul/durasi, lalu URL audio
+    diambil terpisah. Hasilnya di-cache 4 jam biar lagu yang sama
+    langsung jalan tanpa cari ulang."""
+    key = query.lower()
+    hit = YT_CACHE.get(key)
+    if hit and time.time() - hit.get("at", 0) < 4 * 3600 and hit.get("url"):
+        print(f"   YouTube cache: '{query}' -> '{hit['title']}'")
+        return hit["vid"], hit["title"], hit["duration"], hit["url"]
+    t0 = time.time()
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist",
+           "--print", "%(id)s|%(title)s|%(duration)s", f"ytsearch1:{query}"]
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     line = (out.stdout or "").strip().splitlines()
     if not line:
         return None
     parts = line[-1].split("|")
-    if len(parts) < 4:
+    if len(parts) < 3:
         return None
     try:
         duration = int(float(parts[2])) if parts[2] not in ("NA", "") else 0
     except ValueError:
         duration = 0
-    return parts[0].strip(), parts[1].strip(), duration, parts[3].strip()
+    vid, title = parts[0].strip(), parts[1].strip()
+    print(f"   YouTube cari '{query}' ketemu '{title}' ({time.time()-t0:.1f}s)")
+    url = youtube_audio_url(vid)
+    if not url:
+        return None
+    YT_CACHE[key] = {"vid": vid, "title": title, "duration": duration,
+                     "url": url, "at": time.time()}
+    _save_yt_cache()
+    print(f"   YouTube siap stream '{title}' (total {time.time()-t0:.1f}s)")
+    return vid, title, duration, url
 
 
 def youtube_stream_and_queue(query, user):
