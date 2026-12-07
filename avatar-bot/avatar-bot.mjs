@@ -98,6 +98,10 @@ if (!username || roomIds.length === 0) {
 
 console.log(`🎵 ${BOT_NAME} avatar-bot — login sebagai ${username} ...`);
 
+// Orang yang sudah pernah disapa (room:id + user id), supaya sapaan
+// "sudah di dalam room" tidak keulang tiap bot rejoin. Hidup selama proses.
+const welcomed = new Set();
+
 async function runBotForever() {
   // Loop selamanya: kalau login/IMVU putus atau proses ke-drop, tunggu
   // sebentar lalu login + masuk room lagi. Ini yang bikin bot stay 24/7.
@@ -133,11 +137,17 @@ async function runBotForever() {
         });
       }
 
-      // Sapa orang yang masuk room.
-      bot.on('participantJoin', (participant, room) => {
-        const name = participant.user?.username;
-        if (!name || name === username) return;
-        void room.say(`Halo ${name}! 👋 Gue ${BOT_NAME}, DJ room ini. Ketik ${PREFIX}play + judul lagu buat request, ${PREFIX}queue buat liat antrean.`).catch(() => {});
+      // Sapa orang yang masuk room — persis gaya yang user minta:
+      // "Welcome bosque <nama> enjoy in room"
+      bot.on('participantJoin', async (participant, room) => {
+        try {
+          let user = participant.user;
+          if (!user) user = await participant.fetchUser().catch(() => undefined);
+          const name = user?.username;
+          if (!name || name === username) return;
+          console.log(`👋 Sapa ${name} di ${room.name}`);
+          await room.say(`Welcome bosque ${name} enjoy in room 🎵`);
+        } catch { /* abaikan: sapaan gagal tidak boleh mematikan bot */ }
       });
 
       bot.on('roomJoin', (room) => console.log(`+ Masuk room: ${room.name} (${room.participants.size} orang di dalam)`));
@@ -152,6 +162,21 @@ async function runBotForever() {
       console.log(`✅ Avatar bot masuk ${joined.length} room: ${joined.map((r) => r.name).join(', ') || '-'}`);
       for (const { target, error } of failed) {
         console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
+      }
+      // Sapa orang yang SUDAH ada di room pas bot masuk (mereka tidak
+      // memicu participantJoin). Sekali per orang per proses, biar tidak
+      // spam kalau bot rejoin.
+      for (const room of joined) {
+        const others = [...room.participants.values()]
+          .filter((p) => p.user?.username && p.user.username !== username)
+          .filter((p) => !welcomed.has(`${room.id}:${p.userId}`))
+          .slice(0, 5);
+        for (const p of others) {
+          welcomed.add(`${room.id}:${p.userId}`);
+          console.log(`👋 Sapa ${p.user.username} di ${room.name} (sudah di dalam)`);
+          await new Promise((r) => setTimeout(r, 1500));
+          await room.say(`Welcome bosque ${p.user.username} enjoy in room 🎵`).catch(() => {});
+        }
       }
       if (joined.length === 0) {
         console.log('⚠️ Bot belum masuk room mana pun. Cek IMVU_ROOM_ID dan pastikan akun bot sudah di-invite ke room.');
