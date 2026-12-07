@@ -1,5 +1,9 @@
 # Supaya ffmpeg tersedia di Railway (Nixpacks).
 # Kalau ini tidak bekerja, server.py tetap jalan: dia streaming MP3 mentah
 # tanpa ffmpeg sebagai fallback.
+# Node.js WAJIB ada: yt-dlp terbaru butuh JS runtime (node) + solver EJS
+# buat mecahin tantangan YouTube; tanpa node, link audio tidak akan pernah
+# ketemu walau cookies sudah terpasang.
 [phases.setup]
 aptPkgs = ["ffmpeg"]
+nixPkgs = ["nodejs"]

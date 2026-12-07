@@ -156,7 +156,7 @@ def _pot_self_test():
             return
         # 2. Ambil URL audio pakai yt-dlp -v (plugin aktif) dan lihat
         # apakah provider bgutil:http terdaftar + URL ketemu.
-        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + _ytdlp_plugin_args() + [
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
             "-v", "-f", "bestaudio[ext=m4a]/bestaudio/best", "--get-url",
             "https://www.youtube.com/watch?v=UtjFu8c_goE"]
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
@@ -310,6 +310,18 @@ if os.environ.get("YOUTUBE_COOKIES"):
         print(f"   Gagal menulis cookies: {e}")
 
 
+# ---- EJS: JS runtime buat yt-dlp mecahin tantangan YouTube ----
+# yt-dlp terbaru (2026.x) butuh JavaScript runtime + solver script buat
+# mecahin "signature" dan "n challenge" YouTube — tanpa ini, player
+# response datang tapi TIDAK ADA format audio sama sekali ("Requested
+# format is not available"), walau cookies sudah terpasang. Node.js
+# harus tersedia di container (lihat nixpacks.toml: nixPkgs nodejs),
+# dan solver-nya di-download sekali dari GitHub lalu di-cache.
+YTDLP_EJS = ["--js-runtimes", "node", "--remote-components", "ejs:github"]
+_node = shutil.which("node")
+print(f"   Node.js buat yt-dlp: {_node or 'TIDAK KETEMU (YouTube tidak akan jalan)'}")
+
+
 def cobalt_audio_url(vid):
     """Minta link audio lewat API publik cobalt (server lain yang
     mengambilkan audionya) — IP server kita tidak ikut dinilai YouTube."""
@@ -339,11 +351,11 @@ def youtube_audio_url(vid, player_client=None):
     """Ambil link audio langsung sebuah video YouTube (tanpa download).
     player_client bisa diisi (ios/tv/android/web) buat nyoba client lain
     kalau client default diblokir."""
-    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + _ytdlp_plugin_args() + [
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
            "-f", "bestaudio[ext=m4a]/bestaudio/best",
            "--get-url", f"https://www.youtube.com/watch?v={vid}"]
     if player_client:
-        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + _ytdlp_plugin_args() + [
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
                "--extractor-args", f"youtube:player_client={player_client}",
                "-f", "bestaudio[ext=m4a]/bestaudio/best",
                "--get-url", f"https://www.youtube.com/watch?v={vid}"]
@@ -476,7 +488,7 @@ def youtube_search(query):
 
     def _ytdlp_search():
         try:
-            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist"] + YTDLP_COOKIES + _ytdlp_plugin_args() + [
+            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
                    "--print", "%(id)s|%(title)s|%(duration)s", f"ytsearch1:{query}"]
             out = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
             line = (out.stdout or "").strip().splitlines()
@@ -617,7 +629,7 @@ def youtube_download_and_queue(query, user):
         if not os.path.exists(path):
             os.makedirs(MUSIC_DIR, exist_ok=True)
             print(f"🔍 YouTube: download '{title}' ...")
-            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + _ytdlp_plugin_args() + [
+            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
                    "-f", "bestaudio", "--extract-audio",
                    "--audio-format", "mp3", "--audio-quality", "128K",
                    "-o", os.path.join(MUSIC_DIR, f"yt-{vid}.%(ext)s"),
