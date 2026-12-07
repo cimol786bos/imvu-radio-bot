@@ -97,53 +97,107 @@ if (!username || roomIds.length === 0) {
 }
 
 console.log(`🎵 ${BOT_NAME} avatar-bot — login sebagai ${username} ...`);
-const client = new Client();
-await client.login(username, password);
-console.log(`✅ Login berhasil. Radio server: ${RADIO_URL}`);
 
-const bot = new Bot({
-  client,
-  prefix: PREFIX,
-  admins: (process.env.BOT_ADMINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
-});
-
-// Daftarkan tiap perintah musik: teruskan ke radio server, balas jawabannya di room.
-for (const name of MUSIC_COMMANDS) {
-  const options = { description: `Perintah musik DJ Bro: ${PREFIX}${name}` };
-  if (name === 'skip') { options.cooldown = 10_000; }
-  if (name === 'stop') { options.permission = 'moderator'; }
-  bot.command(name, options, async (ctx) => {
-    const raw = `${PREFIX}${name}${ctx.argText ? ' ' + ctx.argText : ''}`;
+async function runBotForever() {
+  // Loop selamanya: kalau login/IMVU putus atau proses ke-drop, tunggu
+  // sebentar lalu login + masuk room lagi. Ini yang bikin bot stay 24/7.
+  for (;;) {
     try {
-      const reply = await radioChat(ctx.author.username, raw);
-      if (reply) await ctx.reply(reply);
+      const client = new Client();
+      await client.login(username, password);
+      console.log(`✅ Login berhasil. Radio server: ${RADIO_URL}`);
+
+      const bot = new Bot({
+        client,
+        prefix: PREFIX,
+        admins: (process.env.BOT_ADMINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+        // Rejoin otomatis kalau server IMVU nge-drop bot, termasuk kalau
+        // ke-boot dari room. Delays = jeda antar percobaan rejoin.
+        rejoin: { afterBoot: true, delays: [5_000, 15_000, 30_000, 60_000] },
+      });
+
+      // Daftarkan tiap perintah musik: teruskan ke radio server, balas jawabannya di room.
+      for (const name of MUSIC_COMMANDS) {
+        const options = { description: `Perintah musik DJ Bro: ${PREFIX}${name}` };
+        if (name === 'skip') { options.cooldown = 10_000; }
+        if (name === 'stop') { options.permission = 'moderator'; }
+        bot.command(name, options, async (ctx) => {
+          const raw = `${PREFIX}${name}${ctx.argText ? ' ' + ctx.argText : ''}`;
+          try {
+            const reply = await radioChat(ctx.author.username, raw);
+            if (reply) await ctx.reply(reply);
+          } catch (e) {
+            await ctx.reply('⚠️ Radio server lagi nggak bisa dihubungi. Coba lagi sebentar ya.');
+            console.error('radioChat gagal:', e.message);
+          }
+        });
+      }
+
+      // Sapa orang yang masuk room.
+      bot.on('participantJoin', (participant, room) => {
+        const name = participant.user?.username;
+        if (!name || name === username) return;
+        void room.say(`Halo ${name}! 👋 Gue ${BOT_NAME}, DJ room ini. Ketik ${PREFIX}play + judul lagu buat request, ${PREFIX}queue buat liat antrean.`).catch(() => {});
+      });
+
+      bot.on('roomJoin', (room) => console.log(`+ Masuk room: ${room.name} (${room.participants.size} orang di dalam)`));
+      bot.on('roomRejoin', (room) => console.log(`↻ Balik lagi ke room: ${room.name}`));
+      bot.on('roomLeave', (room, reason) => console.log(`- Keluar dari ${room.name}: ${reason} (nyoba balik...)`));
+      bot.on('booted', (room, by) => console.log(`! Di-boot dari ${room.name} oleh ${by} (nyoba balik...)`));
+      bot.on('denied', (ctx) => console.log(`  ${ctx.author.username} tidak boleh menjalankan ${PREFIX}${ctx.command}`));
+      bot.on('error', (error, source) => console.error(`error${source ? ` di ${source.name}` : ''}:`, error.message));
+
+      await bot.start();
+      const { joined, failed } = await bot.joinAll(roomIds);
+      console.log(`✅ Avatar bot masuk ${joined.length} room: ${joined.map((r) => r.name).join(', ') || '-'}`);
+      for (const { target, error } of failed) {
+        console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
+      }
+      if (joined.length === 0) {
+        console.log('⚠️ Bot belum masuk room mana pun. Cek IMVU_ROOM_ID dan pastikan akun bot sudah di-invite ke room.');
+      }
+
+      // Watchdog tiap 60 detik: kalau bot tiba-tiba nggak ada di room target,
+      // masuk lagi tanpa nunggu restart. Kalau 3x berturut-turut gagal total
+      // (koneksi IMVU-nya mati), keluar dari sesi ini supaya loop luar
+      // login ulang dari awal.
+      let failStreak = 0;
+      let giveUp = null;
+      const waitForDrop = new Promise((resolve) => { giveUp = resolve; });
+      const watchdog = setInterval(() => {
+        const missing = roomIds.filter((id) => !bot.rooms.has(id));
+        if (missing.length === 0) { failStreak = 0; return; }
+        console.log(`👀 Watchdog: bot nggak ada di ${missing.join(', ')}, masuk lagi...`);
+        bot.joinAll(missing).then(({ failed: f }) => {
+          if (f.length > 0) {
+            failStreak++;
+            console.log(`   watchdog gagal (${failStreak}x berturut-turut)`);
+            if (failStreak >= 3) { clearInterval(watchdog); giveUp(); }
+          } else { failStreak = 0; }
+        }).catch((e) => {
+          failStreak++;
+          console.error('watchdog join gagal:', e.message);
+          if (failStreak >= 3) { clearInterval(watchdog); giveUp(); }
+        });
+      }, 60_000);
+      watchdog.unref();
+
+      console.log('Bot jalan. Tekan Ctrl+C buat berhenti.');
+      // Tunggu sampai koneksi IMVU putus (watchdog yang mendeteksi) — kalau
+      // putus, loop luar akan login ulang. Sambil jalan, proses ini tetap
+      // hidup karena koneksi IMVU-nya masih terbuka.
+      await waitForDrop;
+      clearInterval(watchdog);
+      try { await bot.stop(); } catch { /* abaikan */ }
+      console.log('⚠️ Koneksi IMVU putus. Login ulang dalam 30 detik...');
     } catch (e) {
-      await ctx.reply('⚠️ Radio server lagi nggak bisa dihubungi. Coba lagi sebentar ya.');
-      console.error('radioChat gagal:', e.message);
+      console.error('❌ Bot error:', e.message);
+      console.log('🔄 Coba lagi dalam 30 detik...');
     }
-  });
+    await new Promise((r) => setTimeout(r, 30_000));
+  }
 }
 
-// Sapa orang yang masuk room.
-bot.on('participantJoin', (participant, room) => {
-  const name = participant.user?.username;
-  if (!name || name === username) return;
-  void room.say(`Halo ${name}! 👋 Gue ${BOT_NAME}, DJ room ini. Ketik ${PREFIX}play + judul lagu buat request, ${PREFIX}queue buat liat antrean.`).catch(() => {});
-});
-
-bot.on('roomJoin', (room) => console.log(`+ Masuk room: ${room.name} (${room.participants.size} orang di dalam)`));
-bot.on('roomLeave', (room, reason) => console.log(`- Keluar dari ${room.name}: ${reason}`));
-bot.on('denied', (ctx) => console.log(`  ${ctx.author.username} tidak boleh menjalankan ${PREFIX}${ctx.command}`));
-bot.on('error', (error, source) => console.error(`error${source ? ` di ${source.name}` : ''}:`, error.message));
-
-await bot.start();
-const { joined, failed } = await bot.joinAll(roomIds);
-console.log(`✅ Avatar bot masuk ${joined.length} room: ${joined.map((r) => r.name).join(', ') || '-'}`);
-for (const { target, error } of failed) {
-  console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
-}
-if (joined.length === 0) {
-  console.log('⚠️ Bot belum masuk room mana pun. Cek IMVU_ROOM_ID dan pastikan akun bot sudah di-invite ke room.');
-}
-console.log('Tekan Ctrl+C buat berhenti.');
-process.on('SIGINT', () => void bot.stop().then(() => process.exit(0)));
+process.on('SIGINT', () => process.exit(0));
+process.on('SIGTERM', () => process.exit(0));
+await runBotForever();
