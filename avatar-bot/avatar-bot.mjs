@@ -56,7 +56,7 @@ async function radioChat(user, message) {
   return data.reply || '';
 }
 
-const MUSIC_COMMANDS = ['play', 'add', 'skip', 'stop', 'queue', 'np', 'library', 'radio', 'help', 'like'];
+const MUSIC_COMMANDS = ['play', 'add', 'skip', 'stop', 'queue', 'np', 'library', 'radio', 'help', 'like', 'yt'];
 
 // ---- Mode tes: tanpa login IMVU ----
 if (process.argv.includes('--test')) {

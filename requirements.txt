@@ -1,2 +1,6 @@
-# DJ Bro memakai Python stdlib saja, tidak ada dependensi pip.
-# File ini ada supaya platform deploy (Railway/Render) mengenalinya sebagai proyek Python.
+# DJ Bro memakai Python stdlib + 2 paket ini:
+# - yt-dlp: cari + download audio dari YouTube buat !play / !yt
+# - imageio-ffmpeg: binary ffmpeg statis (dipakai kalau ffmpeg tidak
+#   ter-install di server, misal di Railway)
+yt-dlp
+imageio-ffmpeg
