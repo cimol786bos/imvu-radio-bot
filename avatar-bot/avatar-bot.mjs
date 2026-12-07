@@ -425,7 +425,7 @@ function registerControlCommands(bot) {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> atau "cilok gas room <id room>" (pindah ke room lain), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. PENTING — balas pakai bahasa yang sama dengan yang dipakai orang itu: kalau dia ngomong Bahasa Sunda, jawab pakai Bahasa Sunda; Bahasa Jawa, jawab pakai Bahasa Jawa; Bahasa Indonesia, jawab pakai Bahasa Indonesia; Inggris, jawab pakai Inggris; begitu juga bahasa lain. Jangan paksa jawab pakai Bahasa Indonesia kalau dia ngomong bahasa lain. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> atau "cilok gas room <id room>" (pindah ke room lain), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -458,8 +458,24 @@ async function askAI(text, username) {
 // Jawaban bawaan kalau GEMINI_API_KEY belum diisi (atau AI-nya gagal).
 // Aturan: jangan tutup jawaban dengan ajakan !play / dengerin lagu —
 // user minta jawaban yang natural, tanpa CTA musik di akhir.
+// Bahasa jawaban ngikutin bahasa yang dipakai orang itu: Sunda, Jawa,
+// atau Indonesia.
 function fallbackReply(text, username) {
   const t = text.toLowerCase();
+  // Bahasa Sunda: balas pakai Bahasa Sunda.
+  if (/\b(punten|sampurasun|kumaha|hatur nuhun|nuhun|wilujeng|damang|maneh|aing|teu|abdi)\b/.test(t)) {
+    if (/\b(hatur nuhun|nuhun)\b/.test(t)) return `Sami-sami bosque ${username}! 🎵`;
+    if (/\b(sampurasun|punten|wilujeng)\b/.test(t)) return `Sampurasun bosque ${username}! 👋 Aya nu tiasa dibantos?`;
+    if (/\b(kumaha|damang)\b/.test(t)) return `Alhamdulillah sae, bosque ${username}! Kumaha damang? 🎵`;
+    return `Siap bosque ${username}, aya deui nu tiasa dibantos?`;
+  }
+  // Bahasa Jawa: balas pakai Bahasa Jawa.
+  if (/\b(sugeng|pripun|monggo|matur nuwun|nuwun|kulo|sampeyan|piye|opo)\b/.test(t)) {
+    if (/\b(matur nuwun|nuwun)\b/.test(t)) return `Sami-sami bosque ${username}! 🎵`;
+    if (/\b(sugeng|monggo)\b/.test(t)) return `Sugeng rawuh bosque ${username}! 👋 Ana sing bisa dibantu?`;
+    if (/\b(pripun|piye)\b/.test(t)) return `Alhamdulillah sae, bosque ${username}! Pripun kabare? 🎵`;
+    return `Siap bosque ${username}, ana maneh sing bisa dibantu?`;
+  }
   if (/\b(halo|hai|hi|hello|pagi|siang|sore|malam)\b/.test(t)) return `Halo bosque ${username}! 👋 Ada yang bisa gue bantu?`;
   if (t.includes('lagu') || t.includes('musik') || t.includes('putar') || t.includes('play')) return `Siap bosque, lagu apa yang mau diputer?`;
   if (t.includes('help') || t.includes('bantu') || t.includes('perintah')) return `Perintahnya ada di !help, bosque.`;
@@ -474,7 +490,7 @@ function isChatForBot(text, message) {
   if (/\bcilok\b/i.test(text)) return true;
   if (/\bdj\s*bro\b/i.test(text) || /\bdjbro\b/i.test(text)) return true;
   if (/^\s*(dj|bot)\b/i.test(text)) return true;
-  if (/^\s*(hai|halo|hi|hello)\s+(dj|bot)\b/i.test(text)) return true;
+  if (/^\s*(hai|halo|hi|hello|sampurasun|punten|sugeng)\s+(dj|bot)\b/i.test(text)) return true;
   // "bro putarkan lagu dong" — "bro" + kata musik = buat bot
   if (/^\s*bro\b/i.test(text) && /\b(putar|lagu|musik|play|skip|radio)/i.test(text)) return true;
   return false;
@@ -513,6 +529,10 @@ if (process.argv.includes('--test')) {
     ['Raka', 'bro putarkan dangdut koplo dong', false],
     ['Bimo', 'makasih cilok', false],
     ['Sinta', 'lagunya enak banget', false],
+    ['Bimo', 'sampurasun cilok, kumaha damang?', false],
+    ['Sinta', 'sugeng cilok, pripun kabare?', false],
+    ['Raka', 'cilok, hatur nuhun ya', false],
+    ['Bimo', 'cilok, matur nuwun', false],
   ];
   for (const [user, msg, whisper] of chats) {
     const fake = { whisper, source: { type: 'room' } };

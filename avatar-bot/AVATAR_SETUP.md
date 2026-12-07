@@ -171,6 +171,11 @@ Bot membalas kalau diajak ngobrol:
 - Menyebut **"cilok"** di chat room, misal: `halo cilok`, `cilok, lagu apa yang hits?`
 - **"bro" + kata musik**, misal: `bro putarkan dangdut koplo dong`
 
+**Bot balas pakai bahasa yang sama dengan yang dipakai orang itu:**
+diajak ngomong Bahasa Sunda, bot jawab pakai Bahasa Sunda (`sampurasun cilok, kumaha damang?`);
+Bahasa Jawa, jawab pakai Bahasa Jawa (`sugeng cilok, pripun kabare?`); Bahasa Indonesia atau
+Inggris juga bisa. Ini jalan di jawaban AI (Gemini) maupun jawaban bawaan.
+
 Tanpa kunci API, bot jawab pakai **jawaban bawaan** (sederhana tapi
 nyambung: nyapa balik, ngarahin ke `!play`, `!help`, dll).
 
