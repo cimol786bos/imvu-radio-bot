@@ -37,6 +37,7 @@ import sys
 import threading
 import time
 import urllib.request
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
@@ -89,6 +90,74 @@ def _find_ffmpeg():
 
 
 FFMPEG_EXE = _find_ffmpeg()
+
+
+# ---- PO Token provider: bikin YouTube menganggap request dari server itu
+# "bukan bot" (bukti lolos bot-check). Tanpa ini, IP server cloud ditolak
+# YouTube dengan LOGIN_REQUIRED dan tidak ada link audio yang bisa diambil.
+# Cara kerja: binary Rust bgutil-pot jalan sebagai server di
+# localhost:4416, plugin yt-dlp-nya (di bgutil-plugin.zip) otomatis
+# meminta token ke server itu setiap yt-dlp dipanggil.
+POT_BIN = os.path.join(BASE, "bgutil-pot")
+POT_BIN_URL = ("https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs"
+               "/releases/latest/download/bgutil-pot-linux-x86_64")
+POT_PLUGIN_ZIP = os.path.join(BASE, "bgutil-plugin.zip")
+POT_PLUGIN_URL = ("https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs"
+                  "/releases/latest/download/bgutil-ytdlp-pot-provider-rs.zip")
+POT_PORT = 4416
+
+
+def _download_file(url, dest, timeout=240):
+    req = urllib.request.Request(url, headers={"User-Agent": "cilok-radio/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            f.write(chunk)
+
+
+def _pot_ping():
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{POT_PORT}/ping", timeout=5) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _ytdlp_plugin_args():
+    """Argumen yt-dlp supaya plugin PO-token ter-load (zip plugin harus
+    sudah ter-download; --plugin-dirs menunjuk folder yang berisi zip)."""
+    return ["--plugin-dirs", BASE] if os.path.exists(POT_PLUGIN_ZIP) else []
+
+
+def ensure_pot_provider():
+    """Jalan di background: download binary + plugin PO-token, jalankan
+    server-nya di localhost:4416."""
+    try:
+        if not (os.path.exists(POT_BIN) and os.access(POT_BIN, os.X_OK)):
+            print("   Download PO-token provider (bgutil-pot, ~50MB)...")
+            _download_file(POT_BIN_URL, POT_BIN)
+            os.chmod(POT_BIN, 0o755)
+            print("   OK: bgutil-pot ter-download.")
+        if not os.path.exists(POT_PLUGIN_ZIP):
+            print("   Download plugin PO-token buat yt-dlp...")
+            _download_file(POT_PLUGIN_URL, POT_PLUGIN_ZIP)
+            print("   OK: plugin PO-token ter-download.")
+        if _pot_ping():
+            print(f"   PO-token provider sudah jalan di 127.0.0.1:{POT_PORT}.")
+            return
+        proc = subprocess.Popen(
+            [POT_BIN, "server", "--port", str(POT_PORT)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(30):
+            time.sleep(1)
+            if _pot_ping():
+                print(f"   ✅ PO-token provider siap di 127.0.0.1:{POT_PORT} (pid {proc.pid}).")
+                return
+        print("   ⚠️ PO-token provider tidak menjawab /ping.")
+    except Exception as e:
+        print(f"   ⚠️ PO-token provider gagal disiapkan: {e}")
 
 
 def ensure_demo_songs():
@@ -226,11 +295,11 @@ def youtube_audio_url(vid, player_client=None):
     """Ambil link audio langsung sebuah video YouTube (tanpa download).
     player_client bisa diisi (ios/tv/android/web) buat nyoba client lain
     kalau client default diblokir."""
-    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + [
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + _ytdlp_plugin_args() + [
            "-f", "bestaudio[ext=m4a]/bestaudio/best",
            "--get-url", f"https://www.youtube.com/watch?v={vid}"]
     if player_client:
-        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + [
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + _ytdlp_plugin_args() + [
                "--extractor-args", f"youtube:player_client={player_client}",
                "-f", "bestaudio[ext=m4a]/bestaudio/best",
                "--get-url", f"https://www.youtube.com/watch?v={vid}"]
@@ -358,7 +427,7 @@ def youtube_search(query):
 
     def _ytdlp_search():
         try:
-            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist"] + YTDLP_COOKIES + [
+            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist"] + YTDLP_COOKIES + _ytdlp_plugin_args() + [
                    "--print", "%(id)s|%(title)s|%(duration)s", f"ytsearch1:{query}"]
             out = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
             line = (out.stdout or "").strip().splitlines()
@@ -499,7 +568,7 @@ def youtube_download_and_queue(query, user):
         if not os.path.exists(path):
             os.makedirs(MUSIC_DIR, exist_ok=True)
             print(f"🔍 YouTube: download '{title}' ...")
-            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + [
+            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + _ytdlp_plugin_args() + [
                    "-f", "bestaudio", "--extract-audio",
                    "--audio-format", "mp3", "--audio-quality", "128K",
                    "-o", os.path.join(MUSIC_DIR, f"yt-{vid}.%(ext)s"),
@@ -893,5 +962,6 @@ if __name__ == "__main__":
     # Download lagu yang belum ada di background, supaya HTTP server
     # langsung jalan dan healthcheck Railway tidak timeout.
     threading.Thread(target=ensure_demo_songs, daemon=True).start()
+    threading.Thread(target=ensure_pot_provider, daemon=True).start()
     threading.Thread(target=producer_loop, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

@@ -2,3 +2,8 @@
 node_modules/
 logs/
 __pycache__/
+music/*.mp3
+bgutil-pot
+bgutil-plugin.zip
+cookies.txt
+yt_cache.json
