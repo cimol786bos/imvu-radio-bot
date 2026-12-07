@@ -58,6 +58,65 @@ async function radioChat(user, message) {
 
 const MUSIC_COMMANDS = ['play', 'add', 'skip', 'stop', 'queue', 'np', 'library', 'radio', 'help', 'like', 'yt'];
 
+// ---- Ngobrol bebas (asisten AI) ----
+// Bot membalas kalau diajak ngobrol: dibisik (whisper), di-DM, disebut
+// "DJ Bro", atau disapa "bro" + kata musik. Jawabannya dari Gemini
+// (gratis) kalau GEMINI_API_KEY diisi; kalau belum, pakai jawaban bawaan.
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+
+const AI_SYSTEM_PROMPT = `Kamu DJ Bro, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. Kalau ditanya lagu, arahkan ke !play. Jangan ngaku sebagai AI buatan perusahaan lain; kamu DJ Bro.`;
+
+const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
+let lastAiReplyAt = 0;
+
+async function askAI(text, username) {
+  if (!GEMINI_API_KEY) return null;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+  const contents = [...aiHistory, { role: 'user', parts: [{ text: `${username}: ${text}` }] }];
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: AI_SYSTEM_PROMPT }] },
+      contents,
+      generationConfig: { maxOutputTokens: 250, temperature: 0.9 },
+    }),
+  });
+  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+  const data = await res.json();
+  const reply = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
+  if (!reply) return null;
+  aiHistory.push(
+    { role: 'user', parts: [{ text: `${username}: ${text}` }] },
+    { role: 'model', parts: [{ text: reply }] },
+  );
+  while (aiHistory.length > 20) aiHistory.shift();
+  return reply;
+}
+
+// Jawaban bawaan kalau GEMINI_API_KEY belum diisi (atau AI-nya gagal).
+function fallbackReply(text, username) {
+  const t = text.toLowerCase();
+  if (/\b(halo|hai|hi|hello|pagi|siang|sore|malam)\b/.test(t)) return `Halo bosque ${username}! 👋 Lagi dengerin apa nih? Ketik !play + judul lagu buat request.`;
+  if (t.includes('lagu') || t.includes('musik') || t.includes('putar') || t.includes('play')) return `Mau denger lagu apa, bosque? Ketik !play <judul> — langsung diputar. !library buat liat semua lagu, !radio dangdut koplo buat mode koplo nonstop.`;
+  if (t.includes('help') || t.includes('bantu') || t.includes('perintah')) return `Ketik !help buat liat semua perintah DJ Bro, bosque. 🎵`;
+  if (t.includes('makasih') || t.includes('terima kasih') || t.includes('thanks')) return `Sama-sama bosque! 🎵 Enjoy in room ya.`;
+  if (t.includes('kamu siapa') || t.includes('siapa kamu')) return `Gue DJ Bro, asisten + DJ room ini, bosque. Request lagu tinggal !play <judul>.`;
+  return `Siap bosque ${username}! Gue DJ Bro — ketik !play <judul lagu> buat request, atau !help buat liat perintah. 🎵`;
+}
+
+function isChatForBot(text, message) {
+  if (message.whisper) return true;
+  if (message.source?.type === 'conversation') return true; // DM langsung ke bot
+  if (/\bdj\s*bro\b/i.test(text) || /\bdjbro\b/i.test(text)) return true;
+  if (/^\s*(dj|bot)\b/i.test(text)) return true;
+  if (/^\s*(hai|halo|hi|hello)\s+(dj|bot)\b/i.test(text)) return true;
+  // "bro putarkan lagu dong" — "bro" + kata musik = buat bot
+  if (/^\s*bro\b/i.test(text) && /\b(putar|lagu|musik|play|skip|radio)/i.test(text)) return true;
+  return false;
+}
+
 // ---- Mode tes: tanpa login IMVU ----
 if (process.argv.includes('--test')) {
   console.log(`🎵 ${BOT_NAME} avatar-bot — MODE TES (tanpa login IMVU)`);
@@ -82,6 +141,27 @@ if (process.argv.includes('--test')) {
     }
   }
   console.log('\n✅ Mode tes selesai — semua perintah diteruskan ke radio server dan dibalas.');
+
+  // Tes ngobrol bebas (tanpa login IMVU).
+  console.log(`\n--- Tes ngobrol (mode AI: ${GEMINI_API_KEY ? 'Gemini' : 'jawaban bawaan'}) ---`);
+  const chats = [
+    ['Bimo', 'halo DJ Bro', false],
+    ['Sinta', 'DJ Bro, lagu apa yang lagi hits?', false],
+    ['Raka', 'bro putarkan dangdut koplo dong', false],
+    ['Bimo', 'makasih DJ Bro', false],
+    ['Sinta', 'lagunya enak banget', false],
+  ];
+  for (const [user, msg, whisper] of chats) {
+    const fake = { whisper, source: { type: 'room' } };
+    const forBot = isChatForBot(msg, fake);
+    let reply = null;
+    if (forBot) {
+      try { reply = await askAI(msg, user); } catch (e) { console.error('   (AI gagal:', e.message + ')'); }
+      if (!reply) reply = fallbackReply(msg, user);
+    }
+    console.log(`\n[${user}] ${msg}\n🤖 ${BOT_NAME}: ${forBot ? reply : '(tidak dibalas — bukan buat bot)'}`);
+  }
+  console.log('\n✅ Tes ngobrol selesai.');
   process.exit(0);
 }
 
@@ -181,6 +261,28 @@ async function runBotForever() {
           }
         });
       }
+
+      // Ngobrol bebas (asisten AI): balas kalau ada yang ngajak ngobrol
+      // bot — dibisik, di-DM, nyebut "DJ Bro", atau "bro" + kata musik.
+      // Perintah !... tidak sampai sini (sudah ditangani di atas).
+      bot.on('message', async (message) => {
+        try {
+          const text = (message.text || '').trim();
+          if (!text || message.action) return;
+          if (text.startsWith(PREFIX)) return;
+          if (message.author?.username === username) return;
+          if (!isChatForBot(text, message)) return;
+          if (Date.now() - lastAiReplyAt < 3000) return; // anti-spam
+          lastAiReplyAt = Date.now();
+          let reply = null;
+          try { reply = await askAI(text, message.author.username); }
+          catch (e) { console.error('AI gagal:', e.message); }
+          if (!reply) reply = fallbackReply(text, message.author.username);
+          if (reply) await message.reply(reply);
+        } catch (e) {
+          console.error('chat handler gagal:', e.message);
+        }
+      });
 
       // Jalur 1 — event: sapa orang yang masuk room, persis gaya yang
       // user minta: "Welcome bosque <nama> enjoy in room"

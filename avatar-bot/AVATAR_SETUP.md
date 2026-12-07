@@ -84,7 +84,32 @@ Semua diteruskan ke radio server, balasannya sama kayak di dashboard:
 !help           semua perintah      !like    suka lagu ini
 ```
 
-Plus: avatar otomatis nyapa orang yang masuk room.
+Plus: avatar otomatis nyapa orang yang masuk room, dan bisa diajak
+ngobrol bebas (asisten AI) — lihat bagian "Ngobrol bebas (AI)" di bawah.
+
+## Ngobrol bebas (AI) — biar bot bisa diajak interaksi
+
+Bot membalas kalau diajak ngobrol:
+
+- **Dibisik (whisper)** ke bot, atau **DM** langsung ke akun bot
+- Menyebut **"DJ Bro"** di chat room, misal: `halo DJ Bro`, `DJ Bro, lagu apa yang hits?`
+- **"bro" + kata musik**, misal: `bro putarkan dangdut koplo dong`
+
+Tanpa kunci API, bot jawab pakai **jawaban bawaan** (sederhana tapi
+nyambung: nyapa balik, ngarahin ke `!play`, `!help`, dll).
+
+**Biar jawabannya beneran AI (pintar, nyambung, bebas topik):**
+
+1. Buka https://aistudio.google.com (login akun Google lo) →
+   **Get API key** → **Create API key** → salin kuncinya. **Gratis.**
+2. Di Railway → service **imvu-avatar-bot** → **Variables** →
+   tambah variable baru: nama `GEMINI_API_KEY`, nilai kunci tadi →
+   **Deploy ulang** service avatar-bot (biar variable kebaca).
+3. Selesai. Bot langsung jawab pakai Gemini (model default
+   `gemini-2.0-flash`; ganti lewat variable `GEMINI_MODEL` kalau mau).
+
+> ⚠️ Kunci API itu rahasia kayak password — jangan kirim di chat,
+> jangan taruh di repo. Cuma di Variables Railway / file `.env` lokal.
 
 ## Kalau bot nggak masuk room
 
