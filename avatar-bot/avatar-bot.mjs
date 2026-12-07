@@ -108,6 +108,21 @@ function parseMoveCommand(text) {
   return null;
 }
 
+// Pesan gagal pindah yang sesuai penyebabnya: penuh, private, atau lain.
+function moveErrorReply(e) {
+  const msg = e?.message || '';
+  if (/capacity/i.test(msg) || /CHAT_PARTICIPANT-002/.test(msg)) {
+    return '⚠️ Room-nya lagi penuh, bosque — tunggu ada yang keluar dulu, terus coba lagi.';
+  }
+  if (/private|denied|forbidden|not allowed/i.test(msg)) {
+    return '⚠️ Room itu private, bosque — owner-nya harus invite akun iDenis dulu.';
+  }
+  if (/not found|does not exist|missing/i.test(msg)) {
+    return '⚠️ Room-nya nggak ketemu, bosque — cek lagi id/link room-nya.';
+  }
+  return '⚠️ Gagal masuk room itu, bosque — mungkin room-nya private / penuh / id-nya salah. Pastikan akun iDenis udah di-invite ke room itu.';
+}
+
 // Jalankan perintah pindah/pulang: balas konfirmasi, pindah bot,
 // umumkan kedatangan kalau room tujuannya room rumah (di room orang
 // lain bot diam saja, cuma nunggu perintah admin).
@@ -272,7 +287,7 @@ function registerControlCommands(bot) {
       await handleMove(ctx.bot, (m) => ctx.reply(m), targetId);
     } catch (e) {
       console.error('!room gagal:', e.message);
-      await ctx.reply('⚠️ Gagal masuk room itu, bosque — mungkin room-nya private / penuh / id-nya salah. Pastikan akun iDenis udah di-invite ke room itu.');
+      await ctx.reply(moveErrorReply(e));
     }
   });
   bot.command('pulang', { ...adminOnly, ...moveSources, description: 'Balik bot ke room CIMOL GOBLOG (khusus yang diizinin)', aliases: ['home', 'balik'] }, async (ctx) => {
@@ -281,7 +296,7 @@ function registerControlCommands(bot) {
       await handleMove(ctx.bot, (m) => ctx.reply(m), HOME_ROOM_ID);
     } catch (e) {
       console.error('!pulang gagal:', e.message);
-      await ctx.reply('⚠️ Gagal pulang, bosque — coba lagi sebentar ya.');
+      await ctx.reply(moveErrorReply(e));
     }
   });
 }
@@ -576,7 +591,7 @@ async function runBotForever() {
               await handleMove(bot, (m) => message.reply(m), move.roomId);
             } catch (e) {
               console.error('perintah pindah gagal:', e.message);
-              await message.reply('⚠️ Gagal pindah room, bosque — mungkin room-nya private / penuh / id-nya salah. Pastikan akun iDenis udah di-invite ke room itu.').catch(() => {});
+              await message.reply(moveErrorReply(e)).catch(() => {});
             }
             return;
           }
