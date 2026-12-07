@@ -113,10 +113,22 @@ cilok masuk room <link room>
 cilok pulang
 ```
 
+Duduk, berdiri, dan outfit juga bisa tanpa `!` — cukup ketik aja
+(admin saja; orang lain yang ketik bakal diabaikan diam-diam):
+
+```
+duduk             duduk di kursi kosong di room
+duduk dong        sama aja, boleh pakai "dong"
+berdiri           berdiri lagi
+outfit            liat daftar outfit akun bot
+outfit <nama>     ganti ke outfit itu (nama atau nomor dari daftar)
+ganti outfit <nama>
+```
+
 Catatan:
 - **Ganti outfit** pakai outfit yang sudah disimpan di akun bot
   (iDenis). Simpan dulu outfit-nya lewat aplikasi IMVU, baru bot bisa
-  memakainya. `!outfit` menampilkan daftarnya.
+  memakainya. `outfit` menampilkan daftarnya.
 - **Duduk**: bot ambil daftar furnitur room dari relasi furniture di
   scene room, hitung kursinya dari stance di file aset tiap furnitur,
   lalu duduk di kursi kosong pertama. Kalau di room lo tidak ada kursi

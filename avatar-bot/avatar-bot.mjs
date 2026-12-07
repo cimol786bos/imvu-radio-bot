@@ -108,6 +108,24 @@ function parseMoveCommand(text) {
   return null;
 }
 
+// Perintah kendali avatar pakai bahasa natural, tanpa "!":
+//   "duduk" / "duduk dong" / "cilok duduk"  -> duduk
+//   "berdiri" / "cilok berdiri"            -> berdiri
+//   "outfit" / "outfit <nama/nomor>" / "ganti outfit <nama>"
+// Balik { type: 'sit' } / { type: 'stand' } / { type: 'outfit', arg }
+// atau null kalau bukan perintah kendali.
+function parseControlCommand(text) {
+  const t = (text || '').trim().replace(/\s+/g, ' ');
+  const m = t.match(/^(?:cilok\s+)?(.*)$/i);
+  if (!m) return null;
+  const rest = m[1].trim();
+  if (/^(duduk|sit)(\s+(dong|ya|bro|bosque))?$/i.test(rest)) return { type: 'sit' };
+  if (/^(berdiri|stand)(\s+(dong|ya|bro|bosque))?$/i.test(rest)) return { type: 'stand' };
+  const om = rest.match(/^(?:ganti\s+)?outfit(?:\s+(.*))?$/i);
+  if (om) return { type: 'outfit', arg: (om[1] || '').trim() };
+  return null;
+}
+
 // Pesan gagal pindah yang sesuai penyebabnya: penuh, private, atau lain.
 function moveErrorReply(e) {
   const msg = e?.message || '';
@@ -193,17 +211,16 @@ async function seatCountForFurniture(furni) {
 // di scene room, jumlah kursi tiap furnitur dihitung dari stances di file
 // asetnya, lalu buang kursi yang sudah diduduki orang lain.
 // Balik { furniId, seatNumber } atau null kalau tidak ketemu.
-async function findFreeSeat(ctx) {
-  const room = ctx.source;
+async function findFreeSeat(bot, room) {
   const sceneUrl = room.room?.relations?.scene;
   if (!sceneUrl) return null;
-  const scene = await ctx.bot.client.rest.resource(sceneUrl);
+  const scene = await bot.client.rest.resource(sceneUrl);
   const furnitureUrl = scene?.relations?.furniture;
   if (!furnitureUrl) {
     console.log('🪑 Scene tidak punya relasi furniture.');
     return null;
   }
-  const col = await ctx.bot.client.rest.collection(furnitureUrl);
+  const col = await bot.client.rest.collection(furnitureUrl);
   const items = (col.items || []).map((it) => it.data).filter(Boolean);
   console.log(`🪑 Furnitur di room: ${items.length}`);
   const occupied = new Set(
@@ -223,53 +240,67 @@ async function findFreeSeat(ctx) {
   return null;
 }
 
+// Aksi kendali avatar — dipakai perintah !... dan perintah natural
+// ("duduk", "berdiri", "outfit ..."). room = BotRoom tempat perintah
+// itu diketik; reply = fungsi buat membalas di tempat yang sama.
+async function doSit(bot, room, reply) {
+  try {
+    const botCid = bot.client.account.id;
+    const seat = await findFreeSeat(bot, room);
+    if (!seat) { await reply('Maaf bosque, gue nggak nemu kursi kosong di room ini.'); return; }
+    await room.session.send(`*msg SeatAssignment 0 ${botCid} ${seat.seatNumber} ${seat.furniId}`);
+    await new Promise((r) => setTimeout(r, 2000));
+    const me = room.participant(botCid);
+    if (me && me.seatNumber > 0) await reply('Siap bosque, gue udah duduk 🎵');
+    else await reply('Hmm, gue udah coba duduk tapi kayaknya nggak berhasil — nanti gue cek lagi ya.');
+  } catch (e) {
+    console.error('duduk gagal:', e.message);
+    await reply('⚠️ Perintah duduk gagal, coba lagi sebentar ya.');
+  }
+}
+
+async function doStand(bot, room, reply) {
+  try {
+    const botCid = bot.client.account.id;
+    await room.session.send(`*msg SeatAssignment 0 ${botCid} 0 0`);
+    await reply('Siap bosque, gue udah berdiri 🎵');
+  } catch (e) {
+    console.error('berdiri gagal:', e.message);
+    await reply('⚠️ Perintah berdiri gagal, coba lagi sebentar ya.');
+  }
+}
+
+async function doOutfit(bot, room, reply, arg) {
+  try {
+    const outfits = await listOutfits(bot.client);
+    if (outfits.length === 0) { await reply('Akun bot belum punya outfit tersimpan, bosque. Simpan dulu outfit di akun iDenis lewat aplikasi IMVU.'); return; }
+    if (!arg) {
+      const list = outfits.map((o, i) => `${i + 1}. ${o.name}`).join('\n');
+      await reply(`Outfit gue:\n${list}\nKetik outfit <nama/nomor> buat ganti.`);
+      return;
+    }
+    const pick = /^\d+$/.test(arg)
+      ? outfits[Number(arg) - 1]
+      : outfits.find((o) => o.name.toLowerCase().includes(arg.toLowerCase()));
+    if (!pick) { await reply(`Outfit "${arg}" nggak ketemu. Ketik outfit buat liat daftarnya.`); return; }
+    await room.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
+    await reply(`Siap bosque, gue ganti ke outfit "${pick.name}" 🎵`);
+  } catch (e) {
+    console.error('outfit gagal:', e.message);
+    await reply('⚠️ Ganti outfit gagal, coba lagi sebentar ya.');
+  }
+}
+
 function registerControlCommands(bot) {
   const adminOnly = { permission: (ctx) => isBotAdmin(ctx.author) };
   bot.command('duduk', { ...adminOnly, description: 'Duduk di kursi kosong di room (khusus yang diizinin)', aliases: ['sit'], sources: ['room'] }, async (ctx) => {
-    try {
-      const botCid = ctx.bot.client.account.id;
-      const seat = await findFreeSeat(ctx);
-      if (!seat) { await ctx.reply('Maaf bosque, gue nggak nemu kursi kosong di room ini.'); return; }
-      await ctx.source.session.send(`*msg SeatAssignment 0 ${botCid} ${seat.seatNumber} ${seat.furniId}`);
-      await new Promise((r) => setTimeout(r, 2000));
-      const me = ctx.source.session.participant(botCid);
-      if (me && me.seatNumber > 0) await ctx.reply('Siap bosque, gue udah duduk 🎵');
-      else await ctx.reply('Hmm, gue udah coba duduk tapi kayaknya nggak berhasil — nanti gue cek lagi ya.');
-    } catch (e) {
-      console.error('!duduk gagal:', e.message);
-      await ctx.reply('⚠️ Perintah duduk gagal, coba lagi sebentar ya.');
-    }
+    await doSit(ctx.bot, ctx.source, (m) => ctx.reply(m));
   });
   bot.command('berdiri', { ...adminOnly, description: 'Berdiri lagi dari kursi (khusus yang diizinin)', aliases: ['stand'], sources: ['room'] }, async (ctx) => {
-    try {
-      const botCid = ctx.bot.client.account.id;
-      await ctx.source.session.send(`*msg SeatAssignment 0 ${botCid} 0 0`);
-      await ctx.reply('Siap bosque, gue udah berdiri 🎵');
-    } catch (e) {
-      console.error('!berdiri gagal:', e.message);
-      await ctx.reply('⚠️ Perintah berdiri gagal, coba lagi sebentar ya.');
-    }
+    await doStand(ctx.bot, ctx.source, (m) => ctx.reply(m));
   });
   bot.command('outfit', { ...adminOnly, description: 'Lihat / ganti outfit bot: !outfit (daftar) atau !outfit <nama/nomor> (khusus yang diizinin)', aliases: ['outfits'], sources: ['room'] }, async (ctx) => {
-    try {
-      const outfits = await listOutfits(ctx.bot.client);
-      if (outfits.length === 0) { await ctx.reply('Akun bot belum punya outfit tersimpan, bosque. Simpan dulu outfit di akun iDenis lewat aplikasi IMVU.'); return; }
-      const arg = (ctx.argText || '').trim();
-      if (!arg) {
-        const list = outfits.map((o, i) => `${i + 1}. ${o.name}`).join('\n');
-        await ctx.reply(`Outfit gue:\n${list}\nKetik !outfit <nama/nomor> buat ganti.`);
-        return;
-      }
-      const pick = /^\d+$/.test(arg)
-        ? outfits[Number(arg) - 1]
-        : outfits.find((o) => o.name.toLowerCase().includes(arg.toLowerCase()));
-      if (!pick) { await ctx.reply(`Outfit "${arg}" nggak ketemu. Ketik !outfit buat liat daftarnya.`); return; }
-      await ctx.source.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
-      await ctx.reply(`Siap bosque, gue ganti ke outfit "${pick.name}" 🎵`);
-    } catch (e) {
-      console.error('!outfit gagal:', e.message);
-      await ctx.reply('⚠️ Ganti outfit gagal, coba lagi sebentar ya.');
-    }
+    await doOutfit(ctx.bot, ctx.source, (m) => ctx.reply(m), (ctx.argText || '').trim());
   });
   bot.command('admin', { ...adminOnly, description: 'Lihat siapa saja yang boleh merintah bot', sources: ['room'] }, async (ctx) => {
     await ctx.reply(`Yang boleh merintah gue: ${BOT_ADMINS.join(', ')}.`);
@@ -447,6 +478,28 @@ if (process.argv.includes('--test')) {
     const label = !got ? null : got.type === 'room' ? `room:${got.roomId}` : got.type;
     console.log(`  "${input}" -> ${label} ${label === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
   }
+  // Tes perintah natural kendali avatar ("duduk", "berdiri", "outfit").
+  console.log('\n--- Tes perintah natural duduk/berdiri/outfit ---');
+  for (const [input, expect] of [
+    ['duduk', 'sit'],
+    ['duduk dong', 'sit'],
+    ['cilok duduk', 'sit'],
+    ['berdiri', 'stand'],
+    ['cilok berdiri', 'stand'],
+    ['outfit', 'outfit:'],
+    ['outfit 2', 'outfit:2'],
+    ['outfit casual', 'outfit:casual'],
+    ['ganti outfit formal', 'outfit:formal'],
+    ['cilok outfit 1', 'outfit:1'],
+    ['gue duduk dulu ya', null],
+    ['duduk di kursi itu', null],
+    ['outfitnya bagus', null],
+    ['halo cilok', null],
+  ]) {
+    const got = parseControlCommand(input);
+    const label = !got ? null : got.type === 'outfit' ? `outfit:${got.arg}` : got.type;
+    console.log(`  "${input}" -> ${label} ${label === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
+  }
   process.exit(0);
 }
 
@@ -593,6 +646,18 @@ async function runBotForever() {
               console.error('perintah pindah gagal:', e.message);
               await message.reply(moveErrorReply(e)).catch(() => {});
             }
+            return;
+          }
+          // Perintah kendali avatar pakai bahasa natural ("duduk",
+          // "berdiri", "outfit ...") — dicek sebelum jawaban AI, cuma
+          // buat admin, cuma di room. Bukan admin: bot diam saja, soalnya
+          // kata "duduk"/"outfit" bisa muncul di obrolan biasa.
+          const ctrl = parseControlCommand(text);
+          if (ctrl && message.source?.type === 'room') {
+            if (!isBotAdmin(message.author)) return;
+            if (ctrl.type === 'sit') await doSit(bot, message.source, (m) => message.reply(m));
+            else if (ctrl.type === 'stand') await doStand(bot, message.source, (m) => message.reply(m));
+            else if (ctrl.type === 'outfit') await doOutfit(bot, message.source, (m) => message.reply(m), ctrl.arg);
             return;
           }
           if (!isChatForBot(text, message)) return;
