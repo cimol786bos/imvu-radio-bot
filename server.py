@@ -184,7 +184,7 @@ def youtube_audio_url(vid):
     cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist",
            "-f", "bestaudio[ext=m4a]/bestaudio/best",
            "--get-url", f"https://www.youtube.com/watch?v={vid}"]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
     url = (out.stdout or "").strip().splitlines()
     return url[0].strip() if url else ""
 
@@ -276,43 +276,78 @@ def innertube_audio_url(vid):
 def youtube_search(query):
     """Cari di YouTube, kembalikan (video_id, judul, durasi_detik,
     url_audio_langsung) hasil pertama, atau None kalau tidak ketemu /
-    gagal. Pakai --flat-playlist supaya cepat (2 detik, bukan puluhan
-    detik): search-nya cuma ambil id/judul/durasi, lalu URL audio
-    diambil terpisah. Hasilnya di-cache 4 jam biar lagu yang sama
-    langsung jalan tanpa cari ulang."""
+    gagal. Dua jalur pencarian jalan BARENGAN (paralel) dan yang pertama
+    ketemu yang dipakai — soalnya IP server cloud kadang diblokir
+    YouTube buat jalur web (yt-dlp), sementara jalur API aplikasi
+    (Innertube) masih tembus, atau sebaliknya. Hasilnya di-cache 4 jam
+    biar lagu yang sama langsung jalan tanpa cari ulang."""
     key = query.lower()
     hit = YT_CACHE.get(key)
     if hit and time.time() - hit.get("at", 0) < 4 * 3600 and hit.get("url"):
         print(f"   YouTube cache: '{query}' -> '{hit['title']}'")
         return hit["vid"], hit["title"], hit["duration"], hit["url"]
     t0 = time.time()
-    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist",
-           "--print", "%(id)s|%(title)s|%(duration)s", f"ytsearch1:{query}"]
-    vid = title = ""
-    duration = 0
-    try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-        line = (out.stdout or "").strip().splitlines()
-        if line:
+
+    def _ytdlp_search():
+        try:
+            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist",
+                   "--print", "%(id)s|%(title)s|%(duration)s", f"ytsearch1:{query}"]
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+            line = (out.stdout or "").strip().splitlines()
+            if not line:
+                return None
             parts = line[-1].split("|")
-            if len(parts) >= 3:
-                try:
-                    duration = int(float(parts[2])) if parts[2] not in ("NA", "") else 0
-                except ValueError:
-                    duration = 0
-                vid, title = parts[0].strip(), parts[1].strip()
-    except Exception as e:
-        print(f"   yt-dlp cari gagal: {e}")
-    if not vid:
-        # yt-dlp tidak menemukan apa-apa (biasanya IP server diblokir
-        # YouTube) — coba jalur cadangan Innertube.
-        print(f"   yt-dlp kosong buat '{query}', coba Innertube...")
-        found = innertube_search(query)
-        if not found:
+            if len(parts) < 3:
+                return None
+            try:
+                duration = int(float(parts[2])) if parts[2] not in ("NA", "") else 0
+            except ValueError:
+                duration = 0
+            return parts[0].strip(), parts[1].strip(), duration
+        except Exception as e:
+            print(f"   yt-dlp cari gagal: {e}")
             return None
-        vid, title, duration = found
+
+    def _url_for(vid):
+        """Link audio langsung: coba yt-dlp dulu, kalau kosong pakai Innertube."""
+        try:
+            u = youtube_audio_url(vid)
+            if u:
+                return u
+        except Exception:
+            pass
+        return innertube_audio_url(vid)
+
+    results = {}
+
+    def _run(name, fn):
+        try:
+            r = fn()
+            if r:
+                results[name] = r
+        except Exception:
+            pass
+
+    threads = [threading.Thread(target=_run, args=("ytdlp", _ytdlp_search), daemon=True),
+               threading.Thread(target=_run, args=("innertube", lambda: innertube_search(query)), daemon=True)]
+    for th in threads:
+        th.start()
+    deadline = time.time() + 45
+    found = None
+    while time.time() < deadline:
+        if "ytdlp" in results:
+            found = results["ytdlp"]
+            break
+        if "innertube" in results:
+            found = results["innertube"]
+            break
+        time.sleep(0.2)
+    if not found:
+        print(f"   YouTube cari '{query}': kedua jalur kosong ({time.time()-t0:.1f}s)")
+        return None
+    vid, title, duration = found
     print(f"   YouTube cari '{query}' ketemu '{title}' ({time.time()-t0:.1f}s)")
-    url = youtube_audio_url(vid) or innertube_audio_url(vid)
+    url = _url_for(vid)
     if not url:
         return None
     YT_CACHE[key] = {"vid": vid, "title": title, "duration": duration,
