@@ -703,7 +703,12 @@ def download_youtube_mp3(vid):
            f"https://www.youtube.com/watch?v={vid}"]
     if FFMPEG_EXE:
         cmd += ["--ffmpeg-location", FFMPEG_EXE]
-    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300)
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300)
+    except subprocess.CalledProcessError as e:
+        err = [l.strip() for l in (e.stderr or "").splitlines()
+               if "ERROR" in l or "Sign in" in l][:2]
+        raise RuntimeError("yt-dlp gagal: " + (" | ".join(err)[:200] if err else f"exit {e.returncode}"))
     return path if os.path.exists(path) else None
 
 
@@ -731,9 +736,33 @@ def download_direct_mp3(url, fname, max_mb=25):
     return path
 
 
+def innertube_meta(vid):
+    """Metadata video dari API player YouTube Android (tanpa yt-dlp dan
+    tanpa cookies) — jalur ini sering lolos saat client web diblokir
+    YouTube. Balik dict atau None."""
+    try:
+        data = _innertube("player", {"videoId": vid})
+        vd = data.get("videoDetails", {}) or {}
+        if not vd.get("title"):
+            return None
+        dur = vd.get("lengthSeconds")
+        return {"vid": vid, "title": vd.get("title"),
+                "artist": vd.get("author") or "YouTube",
+                "duration": int(dur) if dur and str(dur).isdigit() else None}
+    except Exception as e:
+        print(f"   Innertube meta gagal ({vid}): {e}")
+        return None
+
+
 def youtube_meta_from_url(url):
-    """Ambil metadata (vid, judul, uploader, durasi) dari link YouTube
-    pakai yt-dlp --dump-json. Balik dict atau None kalau tidak bisa dibaca."""
+    """Ambil metadata (vid, judul, uploader, durasi) dari link YouTube.
+    Coba Innertube Android dulu (sering lolos saat web diblokir), baru
+    yt-dlp --dump-json. Balik dict atau None kalau tidak bisa dibaca."""
+    yt = YT_URL_RE.search(url or "")
+    if yt:
+        meta = innertube_meta(yt.group(1))
+        if meta:
+            return meta
     try:
         cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
                "--dump-json", "--no-download", url]
