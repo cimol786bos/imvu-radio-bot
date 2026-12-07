@@ -189,6 +189,90 @@ def youtube_audio_url(vid):
     return url[0].strip() if url else ""
 
 
+# ---- Jalur cadangan: API aplikasi YouTube (Innertube) ----
+# IP server cloud (Railway) kadang diblokir YouTube buat pencarian web,
+# jadi kalau yt-dlp tidak menemukan apa-apa, coba jalur ini: panggil
+# langsung API yang dipakai aplikasi YouTube Android (tanpa yt-dlp).
+# Key di bawah adalah key publik aplikasi YouTube (bukan punya user).
+YT_INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
+
+
+def _innertube(endpoint, body):
+    body = dict(body)
+    body["context"] = {"client": {"clientName": "ANDROID",
+                                  "clientVersion": "20.10.38",
+                                  "hl": "id", "gl": "ID"}}
+    req = urllib.request.Request(
+        f"https://www.youtube.com/youtubei/v1/{endpoint}?key={YT_INNERTUBE_KEY}&prettyPrint=false",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "User-Agent": "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _parse_dur(text):
+    if not text:
+        return 0
+    try:
+        total = 0
+        for part in str(text).split(":"):
+            total = total * 60 + int(part)
+        return total
+    except ValueError:
+        return 0
+
+
+def _innertube_first_video(node):
+    """Cari video pertama (videoRenderer/compactVideoRenderer) di jawaban
+    search Innertube. Kembalikan (video_id, judul, durasi_detik)."""
+    if isinstance(node, dict):
+        for key in ("videoRenderer", "compactVideoRenderer"):
+            if key in node:
+                vr = node[key]
+                title = "".join(r.get("text", "") for r in vr.get("title", {}).get("runs", []))
+                lt = vr.get("lengthText", {}) or {}
+                dur_text = lt.get("simpleText") or "".join(
+                    r.get("text", "") for r in lt.get("runs", []))
+                return vr.get("videoId"), title, _parse_dur(dur_text)
+        for v in node.values():
+            r = _innertube_first_video(v)
+            if r:
+                return r
+    elif isinstance(node, list):
+        for v in node:
+            r = _innertube_first_video(v)
+            if r:
+                return r
+    return None
+
+
+def innertube_search(query):
+    try:
+        data = _innertube("search", {"query": query})
+        return _innertube_first_video(data)
+    except Exception as e:
+        print(f"   Innertube search gagal: {e}")
+        return None
+
+
+def innertube_audio_url(vid):
+    """Link audio langsung dari API player (pilih audio/mp4 128k kalau ada)."""
+    try:
+        data = _innertube("player", {"videoId": vid})
+        fmts = data.get("streamingData", {}).get("adaptiveFormats", []) or []
+        aud = [f for f in fmts if (f.get("mimeType") or "").startswith("audio/") and f.get("url")]
+        if not aud:
+            return ""
+        mp4 = [f for f in aud if (f.get("mimeType") or "").startswith("audio/mp4")]
+        pool = mp4 or aud
+        pool.sort(key=lambda f: f.get("bitrate", 0), reverse=True)
+        return pool[0]["url"]
+    except Exception as e:
+        print(f"   Innertube player gagal: {e}")
+        return ""
+
+
 def youtube_search(query):
     """Cari di YouTube, kembalikan (video_id, judul, durasi_detik,
     url_audio_langsung) hasil pertama, atau None kalau tidak ketemu /
@@ -204,20 +288,31 @@ def youtube_search(query):
     t0 = time.time()
     cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist",
            "--print", "%(id)s|%(title)s|%(duration)s", f"ytsearch1:{query}"]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    line = (out.stdout or "").strip().splitlines()
-    if not line:
-        return None
-    parts = line[-1].split("|")
-    if len(parts) < 3:
-        return None
+    vid = title = ""
+    duration = 0
     try:
-        duration = int(float(parts[2])) if parts[2] not in ("NA", "") else 0
-    except ValueError:
-        duration = 0
-    vid, title = parts[0].strip(), parts[1].strip()
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        line = (out.stdout or "").strip().splitlines()
+        if line:
+            parts = line[-1].split("|")
+            if len(parts) >= 3:
+                try:
+                    duration = int(float(parts[2])) if parts[2] not in ("NA", "") else 0
+                except ValueError:
+                    duration = 0
+                vid, title = parts[0].strip(), parts[1].strip()
+    except Exception as e:
+        print(f"   yt-dlp cari gagal: {e}")
+    if not vid:
+        # yt-dlp tidak menemukan apa-apa (biasanya IP server diblokir
+        # YouTube) — coba jalur cadangan Innertube.
+        print(f"   yt-dlp kosong buat '{query}', coba Innertube...")
+        found = innertube_search(query)
+        if not found:
+            return None
+        vid, title, duration = found
     print(f"   YouTube cari '{query}' ketemu '{title}' ({time.time()-t0:.1f}s)")
-    url = youtube_audio_url(vid)
+    url = youtube_audio_url(vid) or innertube_audio_url(vid)
     if not url:
         return None
     YT_CACHE[key] = {"vid": vid, "title": title, "duration": duration,
