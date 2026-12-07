@@ -34,7 +34,9 @@
  *   IMVU_ROOM_ID    id room, misal 123456-1 (boleh beberapa, pisah koma)
  *                   id ini ujung dari URL room IMVU lo
  *   RADIO_URL       alamat radio server, default http://localhost:8000
- *   BOT_ADMINS      cid akun utama lo (opsional, pisah koma) — boleh semua perintah
+ *   BOT_ADMINS      username ATAU cid IMVU yang boleh merintah bot
+ *                   (duduk, berdiri, ganti outfit), pisah koma.
+ *                   Default: iCil. Perintah musik tetap buat semua orang.
  *   BOT_PREFIX      awalan perintah, default !
  */
 import { Bot } from '@imvu/bot';
@@ -58,14 +60,134 @@ async function radioChat(user, message) {
 
 const MUSIC_COMMANDS = ['play', 'add', 'skip', 'stop', 'queue', 'np', 'library', 'radio', 'help', 'like', 'yt'];
 
-// ---- Ngobrol bebas (asisten AI) ----
+// ---- Perintah kendali avatar (cuma buat yang diizinin) ----
+// Siapa yang boleh merintah bot: username ATAU cid IMVU, pisah koma.
+// Default: iCil (akun utama lo). Perintah musik tetap buat semua orang.
+const BOT_ADMINS = (process.env.BOT_ADMINS || 'iCil').split(',').map((s) => s.trim()).filter(Boolean);
+function isBotAdmin(user) {
+  if (!user) return false;
+  const name = (user.username || '').toLowerCase();
+  const id = String(user.id ?? '');
+  return BOT_ADMINS.some((a) => a.toLowerCase() === name || a === id);
+}
+
+// Daftar outfit yang disimpan akun bot (cache 5 menit).
+let outfitCache = null;
+let outfitCacheAt = 0;
+async function listOutfits(client) {
+  if (outfitCache && Date.now() - outfitCacheAt < 5 * 60_000) return outfitCache;
+  const cid = client.account.id;
+  const col = await client.rest.collection(`/user/user-${cid}/outfits`);
+  outfitCache = (col.items || [])
+    .map((it) => ({ name: it.data?.outfit_name || '(tanpa nama)', pids: (it.data?.pids || []).map(String) }))
+    .filter((o) => o.pids.length > 0);
+  outfitCacheAt = Date.now();
+  return outfitCache;
+}
+
+// Cari kursi kosong di room: baca denah (scene) room lewat REST, lalu
+// buang kursi yang sudah diduduki orang lain. Balik { furniId, seatNumber }
+// atau null kalau tidak ketemu. Skema scene-nya IMVU bisa berubah, jadi
+// kuncinya di-log supaya bisa diperbaiki dari log Railway.
+function findSeatsInScene(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const it of node) findSeatsInScene(it, out); return out; }
+  const furniId = node.furni_id ?? node.furniId ?? node.furniture_id;
+  const seats = node.seat_count ?? node.seats ?? node.num_seats ?? node.seatCount;
+  if (furniId != null && typeof seats === 'number' && seats > 0) {
+    out.push({ furniId: String(furniId), seatCount: seats });
+  }
+  if (Array.isArray(node.seats)) {
+    // seats sebagai daftar: tiap entri satu kursi
+    const id = furniId ?? node.id ?? node.product_id;
+    if (id != null) out.push({ furniId: String(id), seatCount: node.seats.length });
+  }
+  for (const v of Object.values(node)) findSeatsInScene(v, out);
+  return out;
+}
+
+async function findFreeSeat(ctx) {
+  const room = ctx.source;
+  const sceneUrl = room.room?.relations?.scene;
+  if (!sceneUrl) return null;
+  const scene = await ctx.bot.client.rest.resource(sceneUrl);
+  const keys = scene?.data ? Object.keys(scene.data) : [];
+  console.log('🪑 Scene room, kunci atas:', keys.join(', ') || '(kosong)');
+  const furnitures = findSeatsInScene(scene?.data);
+  console.log(`🪑 Furnitur berkursi ketemu: ${furnitures.length}`);
+  const occupied = new Set(
+    [...room.participants.values()]
+      .filter((p) => p.seatFurniId && p.seatNumber)
+      .map((p) => `${p.seatFurniId}:${p.seatNumber}`),
+  );
+  for (const f of furnitures) {
+    for (let n = 1; n <= f.seatCount; n++) {
+      if (!occupied.has(`${f.furniId}:${n}`)) return { furniId: f.furniId, seatNumber: n };
+    }
+  }
+  return null;
+}
+
+function registerControlCommands(bot) {
+  const adminOnly = { permission: (ctx) => isBotAdmin(ctx.author) };
+  bot.command('duduk', { ...adminOnly, description: 'Duduk di kursi kosong di room (khusus yang diizinin)', aliases: ['sit'], sources: ['room'] }, async (ctx) => {
+    try {
+      const botCid = ctx.bot.client.account.id;
+      const seat = await findFreeSeat(ctx);
+      if (!seat) { await ctx.reply('Maaf bosque, gue nggak nemu kursi kosong di room ini.'); return; }
+      await ctx.source.session.send(`*msg SeatAssignment 0 ${botCid} ${seat.seatNumber} ${seat.furniId}`);
+      await new Promise((r) => setTimeout(r, 2000));
+      const me = ctx.source.session.participant(botCid);
+      if (me && me.seatNumber > 0) await ctx.reply('Siap bosque, gue udah duduk 🎵');
+      else await ctx.reply('Hmm, gue udah coba duduk tapi kayaknya nggak berhasil — nanti gue cek lagi ya.');
+    } catch (e) {
+      console.error('!duduk gagal:', e.message);
+      await ctx.reply('⚠️ Perintah duduk gagal, coba lagi sebentar ya.');
+    }
+  });
+  bot.command('berdiri', { ...adminOnly, description: 'Berdiri lagi dari kursi (khusus yang diizinin)', aliases: ['stand'], sources: ['room'] }, async (ctx) => {
+    try {
+      const botCid = ctx.bot.client.account.id;
+      await ctx.source.session.send(`*msg SeatAssignment 0 ${botCid} 0 0`);
+      await ctx.reply('Siap bosque, gue udah berdiri 🎵');
+    } catch (e) {
+      console.error('!berdiri gagal:', e.message);
+      await ctx.reply('⚠️ Perintah berdiri gagal, coba lagi sebentar ya.');
+    }
+  });
+  bot.command('outfit', { ...adminOnly, description: 'Lihat / ganti outfit bot: !outfit (daftar) atau !outfit <nama/nomor> (khusus yang diizinin)', aliases: ['outfits'], sources: ['room'] }, async (ctx) => {
+    try {
+      const outfits = await listOutfits(ctx.bot.client);
+      if (outfits.length === 0) { await ctx.reply('Akun bot belum punya outfit tersimpan, bosque. Simpan dulu outfit di akun iDenis lewat aplikasi IMVU.'); return; }
+      const arg = (ctx.argText || '').trim();
+      if (!arg) {
+        const list = outfits.map((o, i) => `${i + 1}. ${o.name}`).join('\n');
+        await ctx.reply(`Outfit gue:\n${list}\nKetik !outfit <nama/nomor> buat ganti.`);
+        return;
+      }
+      const pick = /^\d+$/.test(arg)
+        ? outfits[Number(arg) - 1]
+        : outfits.find((o) => o.name.toLowerCase().includes(arg.toLowerCase()));
+      if (!pick) { await ctx.reply(`Outfit "${arg}" nggak ketemu. Ketik !outfit buat liat daftarnya.`); return; }
+      await ctx.source.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
+      await ctx.reply(`Siap bosque, gue ganti ke outfit "${pick.name}" 🎵`);
+    } catch (e) {
+      console.error('!outfit gagal:', e.message);
+      await ctx.reply('⚠️ Ganti outfit gagal, coba lagi sebentar ya.');
+    }
+  });
+  bot.command('admin', { ...adminOnly, description: 'Lihat siapa saja yang boleh merintah bot', sources: ['room'] }, async (ctx) => {
+    await ctx.reply(`Yang boleh merintah gue: ${BOT_ADMINS.join(', ')}.`);
+  });
+}
+
 // Bot membalas kalau diajak ngobrol: dibisik (whisper), di-DM, disebut
 // "cilok", atau disapa "bro" + kata musik. Jawabannya dari Gemini
 // (gratis) kalau GEMINI_API_KEY diisi; kalau belum, pakai jawaban bawaan.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -165,6 +287,13 @@ if (process.argv.includes('--test')) {
     console.log(`\n[${user}] ${msg}\n🤖 ${BOT_NAME}: ${forBot ? reply : '(tidak dibalas — bukan buat bot)'}`);
   }
   console.log('\n✅ Tes ngobrol selesai.');
+
+  // Tes izin kendali avatar (tanpa login IMVU).
+  console.log('\n--- Tes izin (BOT_ADMINS: ' + (BOT_ADMINS.join(', ') || '(kosong)') + ') ---');
+  for (const [name, id, expect] of [['iCil', '111', true], ['Raka', '222', false], ['icil', '333', true]]) {
+    const ok = isBotAdmin({ username: name, id });
+    console.log(`  ${name} (cid ${id}): ${ok ? 'BOLEH' : 'tidak boleh'} ${ok === expect ? '✅' : '❌ (harusnya ' + (expect ? 'BOLEH' : 'tidak boleh') + ')'}`);
+  }
   process.exit(0);
 }
 
@@ -265,6 +394,11 @@ async function runBotForever() {
         });
       }
 
+      // Perintah kendali avatar (duduk, berdiri, ganti outfit) — cuma buat
+      // yang ada di BOT_ADMINS. Didaftarkan di sini, bukan di atas, supaya
+      // bot-nya sudah kebentuk.
+      registerControlCommands(bot);
+
       // Ngobrol bebas (asisten AI): balas kalau ada yang ngajak ngobrol
       // bot — dibisik, di-DM, nyebut "cilok", atau "bro" + kata musik.
       // Perintah !... tidak sampai sini (sudah ditangani di atas).
@@ -297,7 +431,10 @@ async function runBotForever() {
       bot.on('roomRejoin', (room) => console.log(`↻ Balik lagi ke room: ${room.name}`));
       bot.on('roomLeave', (room, reason) => console.log(`- Keluar dari ${room.name}: ${reason} (nyoba balik...)`));
       bot.on('booted', (room, by) => console.log(`! Di-boot dari ${room.name} oleh ${by} (nyoba balik...)`));
-      bot.on('denied', (ctx) => console.log(`  ${ctx.author.username} tidak boleh menjalankan ${PREFIX}${ctx.command}`));
+      bot.on('denied', (ctx) => {
+        console.log(`  ${ctx.author.username} tidak boleh menjalankan ${PREFIX}${ctx.command}`);
+        ctx.whisper(`Maaf bosque, perintah ${PREFIX}${ctx.command} cuma buat yang diizinin.`).catch(() => {});
+      });
       bot.on('error', (error, source) => console.error(`error${source ? ` di ${source.name}` : ''}:`, error.message));
 
       await bot.start();
