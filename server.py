@@ -179,15 +179,58 @@ def _save_yt_cache():
         pass
 
 
+# ---- Cookies YouTube (opsional, via Railway Variable YOUTUBE_COOKIES) ----
+# Kalau diisi (isi file cookies.txt format Netscape dari browser yang
+# sudah login YouTube), yt-dlp memakai sesi login itu — YouTube jadi
+# menganggap request berasal dari akun beneran, bukan bot, sehingga
+# link audio biasanya kembali dikasih. Tanpa ini, IP server cloud yang
+# dicap bot akan ditolak dengan LOGIN_REQUIRED.
+COOKIES_FILE = os.path.join(BASE, "cookies.txt")
+YTDLP_COOKIES = []
+if os.environ.get("YOUTUBE_COOKIES"):
+    try:
+        with open(COOKIES_FILE, "w", encoding="utf-8") as f:
+            f.write(os.environ["YOUTUBE_COOKIES"])
+        YTDLP_COOKIES = ["--cookies", COOKIES_FILE]
+        print("   YouTube cookies terpasang (dari YOUTUBE_COOKIES).")
+    except Exception as e:
+        print(f"   Gagal menulis cookies: {e}")
+
+
+def cobalt_audio_url(vid):
+    """Minta link audio lewat API publik cobalt (server lain yang
+    mengambilkan audionya) — IP server kita tidak ikut dinilai YouTube."""
+    try:
+        req = urllib.request.Request(
+            "https://co.api.cobalt.tools/",
+            data=json.dumps({"url": f"https://www.youtube.com/watch?v={vid}",
+                             "vCodec": "none", "aFormat": "mp3"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=25) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        status = data.get("status")
+        if status in ("redirect", "stream", "tunnel") and data.get("url"):
+            return data["url"]
+        if status == "picker":
+            items = data.get("picker") or []
+            if items and items[0].get("url"):
+                return items[0]["url"]
+        print(f"   cobalt: status={status} ({(data.get('text') or '')[:80]})")
+        return ""
+    except Exception as e:
+        print(f"   cobalt gagal: {e}")
+        return ""
+
+
 def youtube_audio_url(vid, player_client=None):
     """Ambil link audio langsung sebuah video YouTube (tanpa download).
     player_client bisa diisi (ios/tv/android/web) buat nyoba client lain
     kalau client default diblokir."""
-    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist",
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + [
            "-f", "bestaudio[ext=m4a]/bestaudio/best",
            "--get-url", f"https://www.youtube.com/watch?v={vid}"]
     if player_client:
-        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist",
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + [
                "--extractor-args", f"youtube:player_client={player_client}",
                "-f", "bestaudio[ext=m4a]/bestaudio/best",
                "--get-url", f"https://www.youtube.com/watch?v={vid}"]
@@ -315,7 +358,7 @@ def youtube_search(query):
 
     def _ytdlp_search():
         try:
-            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist",
+            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--flat-playlist"] + YTDLP_COOKIES + [
                    "--print", "%(id)s|%(title)s|%(duration)s", f"ytsearch1:{query}"]
             out = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
             line = (out.stdout or "").strip().splitlines()
@@ -343,6 +386,7 @@ def youtube_search(query):
             ("ytdlp-tv", lambda: youtube_audio_url(vid, "tv")),
             ("ytdlp-android", lambda: youtube_audio_url(vid, "android")),
             ("innertube-android", lambda: innertube_audio_url(vid, "ANDROID", "20.10.38")),
+            ("cobalt", lambda: cobalt_audio_url(vid)),
         ]
         found_url = {}
 
@@ -359,12 +403,13 @@ def youtube_search(query):
                    for n, f in attempts]
         for th in threads:
             th.start()
-        deadline = time.time() + 35
+        deadline = time.time() + 40
         while time.time() < deadline:
             if found_url:
                 return next(iter(found_url.values()))
             time.sleep(0.2)
-        print(f"   URL audio: semua {len(attempts)} jalur kosong buat {vid}")
+        print(f"   URL audio: semua {len(attempts)} jalur kosong buat {vid} "
+              f"(YouTube minta login dari IP server ini)")
         return ""
 
     results = {}
@@ -454,7 +499,7 @@ def youtube_download_and_queue(query, user):
         if not os.path.exists(path):
             os.makedirs(MUSIC_DIR, exist_ok=True)
             print(f"🔍 YouTube: download '{title}' ...")
-            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist",
+            cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + [
                    "-f", "bestaudio", "--extract-audio",
                    "--audio-format", "mp3", "--audio-quality", "128K",
                    "-o", os.path.join(MUSIC_DIR, f"yt-{vid}.%(ext)s"),
