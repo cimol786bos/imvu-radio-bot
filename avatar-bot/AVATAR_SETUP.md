@@ -105,6 +105,14 @@ dibisikin: "Maaf bosque, perintah itu cuma buat yang diizinin."
 !pulang           balik bot ke room CIMOL GOBLOG
 ```
 
+Atau pakai bahasa natural (tanpa `!`, cukup sebut bot-nya):
+
+```
+cilok masuk room 297943180-227
+cilok masuk room <link room>
+cilok pulang
+```
+
 Catatan:
 - **Ganti outfit** pakai outfit yang sudah disimpan di akun bot
   (iDenis). Simpan dulu outfit-nya lewat aplikasi IMVU, baru bot bisa
@@ -114,14 +122,19 @@ Catatan:
   lalu duduk di kursi kosong pertama. Kalau di room lo tidak ada kursi
   yang bisa diduduki bot, dia bakal bilang begitu — cek log Railway
   (baris `🪑 Furnitur di room...`) buat lihat furnitur yang ketemu.
-- **Pindah room** (`!room`): bot masuk ke room tujuan dulu, kalau
-  berhasil baru keluar dari room lama. Bisa juga lewat DM/whisper ke
-  bot, jadi admin bisa manggil bot dari mana saja. Syaratnya: room
-  tujuan harus bisa dimasuki akun iDenis (public, atau iDenis sudah
-  di-invite kalau private). Musik di room baru cuma bunyi kalau owner
-  room itu paste URL stream ke setting Media → Radio Streaming
-  room-nya. `!pulang` balik ke room rumah (default room pertama di
-  `IMVU_ROOM_ID`; bisa diubah lewat variable `HOME_ROOM_ID`).
+- **Pindah room** (`!room` / `cilok masuk room ...`): bot masuk ke room
+  tujuan dulu, kalau berhasil baru keluar dari room lama. Bisa juga
+  lewat DM/whisper ke bot, jadi admin bisa manggil bot dari mana saja.
+  Syaratnya: room tujuan harus bisa dimasuki akun iDenis (public, atau
+  iDenis sudah di-invite kalau private). Musik di room baru cuma bunyi
+  kalau owner room itu paste URL stream ke setting Media → Radio
+  Streaming room-nya. `!pulang` / `cilok pulang` balik ke room rumah
+  (default room pertama di `IMVU_ROOM_ID`; bisa diubah lewat variable
+  `HOME_ROOM_ID`).
+- **Di room orang lain bot diam saja**: tidak menyapa orang yang masuk
+  dan tidak mengumumkan kedatangan — cuma nunggu perintah admin
+  (musik, duduk, pulang, dll.). Sapaan "Welcome bosque..." cuma jalan
+  di room rumah (CIMOL GOBLOG).
 - Nambah orang ke daftar: ubah `BOT_ADMINS` di Variables Railway
   (service imvu-avatar-bot) lalu deploy ulang service itu.
 

@@ -89,6 +89,40 @@ function parseRoomId(text) {
   return m ? m[1] : null;
 }
 
+// Perintah pindah/pulang pakai bahasa natural, tanpa "!":
+//   "cilok masuk room 297943180-227" / "cilok masuk ke room <link>"
+//   "cilok pulang" / "cilok balik ke rumah"
+// Balik { type: 'room', roomId } / { type: 'home' } / { type: 'room-noid' }
+// atau null kalau bukan perintah pindah.
+function parseMoveCommand(text) {
+  const t = (text || '').trim();
+  const m = t.match(/^(?:cilok|dj\s*bro|djbro)\s+(.*)$/i);
+  if (!m) return null;
+  const rest = m[1].trim();
+  const mm = rest.match(/^(?:masuk|pindah|join)\s+(?:ke\s+)?room\s*(.*)$/i);
+  if (mm) {
+    const roomId = parseRoomId(mm[1] || '');
+    return roomId ? { type: 'room', roomId } : { type: 'room-noid' };
+  }
+  if (/^(pulang|balik)(?:\s+ke\s+rumah)?$/i.test(rest)) return { type: 'home' };
+  return null;
+}
+
+// Jalankan perintah pindah/pulang: balas konfirmasi, pindah bot,
+// umumkan kedatangan kalau room tujuannya room rumah (di room orang
+// lain bot diam saja, cuma nunggu perintah admin).
+async function handleMove(bot, reply, targetId) {
+  const home = targetId === HOME_ROOM_ID;
+  if (bot.rooms.has(targetId) && bot.rooms.size === 1) {
+    await reply(home ? 'Gue udah di rumah, bosque 🎵' : 'Gue udah di room itu, bosque 🎵');
+    return;
+  }
+  await reply(home ? 'Siap bosque, gue pulang ke CIMOL GOBLOG... 🎵' : 'Siap bosque, gue OTW ke room itu... 🎵');
+  const target = await moveBotToRoom(bot, targetId);
+  if (target.id === HOME_ROOM_ID) await target.say(`Halo bosque! Gue cilok, udah balik ke rumah 🎵`);
+  console.log(`${home ? '🏠 Bot pulang' : '🚪 Bot pindah'} ke room: ${target.name || targetId} (${target.id})`);
+}
+
 // Pindah bot ke room lain: masuk room baru dulu, kalau berhasil baru
 // keluar dari room lama. Balik BotRoom tujuan.
 async function moveBotToRoom(bot, targetId) {
@@ -235,14 +269,7 @@ function registerControlCommands(bot) {
     try {
       const targetId = parseRoomId((ctx.argText || '').trim());
       if (!targetId) { await ctx.reply('Kasih id room-nya, bosque. Contoh: !room 297943180-227 atau paste link room-nya.'); return; }
-      if (ctx.bot.rooms.has(targetId) && ctx.bot.rooms.size === 1) {
-        await ctx.reply('Gue udah di room itu, bosque 🎵');
-        return;
-      }
-      await ctx.reply('Siap bosque, gue OTW ke room itu... 🎵');
-      const target = await moveBotToRoom(ctx.bot, targetId);
-      await target.say(`Halo bosque! Gue cilok, udah masuk room ini 🎵 Ketik !help buat liat perintah musiknya.`);
-      console.log(`🚪 Bot pindah ke room: ${target.name || targetId} (${target.id})`);
+      await handleMove(ctx.bot, (m) => ctx.reply(m), targetId);
     } catch (e) {
       console.error('!room gagal:', e.message);
       await ctx.reply('⚠️ Gagal masuk room itu, bosque — mungkin room-nya private / penuh / id-nya salah. Pastikan akun iDenis udah di-invite ke room itu.');
@@ -251,14 +278,7 @@ function registerControlCommands(bot) {
   bot.command('pulang', { ...adminOnly, ...moveSources, description: 'Balik bot ke room CIMOL GOBLOG (khusus yang diizinin)', aliases: ['home', 'balik'] }, async (ctx) => {
     try {
       if (!HOME_ROOM_ID) { await ctx.reply('Room rumah belum disetting, bosque.'); return; }
-      if (ctx.bot.rooms.has(HOME_ROOM_ID) && ctx.bot.rooms.size === 1) {
-        await ctx.reply('Gue udah di rumah, bosque 🎵');
-        return;
-      }
-      await ctx.reply('Siap bosque, gue pulang ke CIMOL GOBLOG... 🎵');
-      const target = await moveBotToRoom(ctx.bot, HOME_ROOM_ID);
-      await target.say(`Halo bosque! Gue cilok, udah balik ke rumah 🎵`);
-      console.log(`🏠 Bot pulang ke room: ${target.name || HOME_ROOM_ID} (${target.id})`);
+      await handleMove(ctx.bot, (m) => ctx.reply(m), HOME_ROOM_ID);
     } catch (e) {
       console.error('!pulang gagal:', e.message);
       await ctx.reply('⚠️ Gagal pulang, bosque — coba lagi sebentar ya.');
@@ -272,7 +292,7 @@ function registerControlCommands(bot) {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> (pindah ke room lain), !pulang (balik ke CIMOL GOBLOG). Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> atau "cilok masuk room <id room>" (pindah ke room lain), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -394,6 +414,24 @@ if (process.argv.includes('--test')) {
     console.log(`  "${input}" -> ${got} ${got === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
   }
   console.log(`  Room rumah (HOME_ROOM_ID): ${HOME_ROOM_ID || '(belum disetting)'}`);
+
+  // Tes perintah natural ("cilok masuk room ...", "cilok pulang").
+  console.log('\n--- Tes perintah natural pindah/pulang ---');
+  for (const [input, expect] of [
+    ['cilok masuk room 297943180-227', 'room:297943180-227'],
+    ['cilok masuk ke room https://www.imvu.com/rooms/297943180-227', 'room:297943180-227'],
+    ['cilok pindah room 123-4', 'room:123-4'],
+    ['cilok pulang', 'home'],
+    ['cilok balik ke rumah', 'home'],
+    ['cilok masuk room', 'room-noid'],
+    ['cilok, lagu apa yang hits?', null],
+    ['halo cilok', null],
+    ['cilok putar lagu dong', null],
+  ]) {
+    const got = parseMoveCommand(input);
+    const label = !got ? null : got.type === 'room' ? `room:${got.roomId}` : got.type;
+    console.log(`  "${input}" -> ${label} ${label === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
+  }
   process.exit(0);
 }
 
@@ -433,7 +471,15 @@ const GREETINGS = [
   (name) => `Welcome ${name}! Enjoy the music bosque 🎵`,
 ];
 let greetIndex = 0;
+// Id room bentuk pendek (123456-7) dari id apa pun (id pendek / URL).
+function shortRoomId(id) {
+  const m = String(id || '').match(/(\d+-\d+)/);
+  return m ? m[1] : String(id || '');
+}
 async function greet(room, participant) {
+  // Di room orang lain bot diam saja — cuma nyapa di room rumah, dan
+  // cuma nunggu perintah admin.
+  if (shortRoomId(room.id) !== HOME_ROOM_ID) return false;
   const key = greetKey(room.id, participant.userId) + '|' + (participant.created || '');
   if (greetingInFlight.has(key)) return false;
   greetingInFlight.add(key);
@@ -508,6 +554,32 @@ async function runBotForever() {
           if (!text || message.action) return;
           if (text.startsWith(PREFIX)) return;
           if (message.author?.username === username) return;
+          // Perintah pindah/pulang pakai bahasa natural ("cilok masuk room
+          // ...", "cilok pulang") — dicek dulu sebelum jawaban AI, dan
+          // cuma buat admin. Di room orang lain bot diam, nunggu perintah.
+          const move = parseMoveCommand(text);
+          if (move) {
+            if (!isBotAdmin(message.author)) {
+              await message.reply('Maaf bosque, perintah itu cuma buat yang diizinin.').catch(() => {});
+              return;
+            }
+            try {
+              if (move.type === 'room-noid') {
+                await message.reply('Kasih id room-nya, bosque. Contoh: cilok masuk room 297943180-227');
+                return;
+              }
+              if (move.type === 'home') {
+                if (!HOME_ROOM_ID) { await message.reply('Room rumah belum disetting, bosque.'); return; }
+                await handleMove(bot, (m) => message.reply(m), HOME_ROOM_ID);
+                return;
+              }
+              await handleMove(bot, (m) => message.reply(m), move.roomId);
+            } catch (e) {
+              console.error('perintah pindah gagal:', e.message);
+              await message.reply('⚠️ Gagal pindah room, bosque — mungkin room-nya private / penuh / id-nya salah. Pastikan akun iDenis udah di-invite ke room itu.').catch(() => {});
+            }
+            return;
+          }
           if (!isChatForBot(text, message)) return;
           if (Date.now() - lastAiReplyAt < 3000) return; // anti-spam
           lastAiReplyAt = Date.now();
@@ -544,8 +616,10 @@ async function runBotForever() {
         console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
       }
       // Jalur 2 — sapa orang yang SUDAH ada di room pas bot masuk (mereka
-      // tidak memicu participantJoin).
+      // tidak memicu participantJoin). Cuma di room rumah; di room orang
+      // lain bot diam saja.
       for (const room of joined) {
+        if (shortRoomId(room.id) !== HOME_ROOM_ID) continue;
         const others = [...room.participants.values()]
           .filter((p) => p.user?.username && p.user.username !== username)
           .filter((p) => !seen.has(greetKey(room.id, p.userId)))
