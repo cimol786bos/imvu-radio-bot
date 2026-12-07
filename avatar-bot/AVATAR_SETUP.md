@@ -145,8 +145,12 @@ Catatan:
   sendiri atau sesama admin. Kalau nama yang diketik mirip beberapa
   orang, bot bakal minta nama lengkapnya.
 - **Pindah room** (`!room` / `cilok masuk room ...`): bot masuk ke room
-  tujuan dulu, kalau berhasil baru keluar dari room lama. Bisa juga
-  lewat DM/whisper ke bot, jadi admin bisa manggil bot dari mana saja.
+  tujuan dulu, kalau berhasil baru keluar dari room lama. Begitu sampai
+  di room tujuan, bot langsung ganti ke **outfit no. 2** (diam-diam,
+  tanpa ngomong di room orang) — kalau outfit no. 2 belum ada di daftar
+  akun iDenis, bot tetap pindah tapi pakai outfit yang sekarang. `!pulang` /
+  `cilok pulang` tidak ganti outfit. Bisa juga lewat DM/whisper ke bot,
+  jadi admin bisa manggil bot dari mana saja.
   Syaratnya: room tujuan harus bisa dimasuki akun iDenis (public, atau
   iDenis sudah di-invite kalau private). Musik di room baru cuma bunyi
   kalau owner room itu paste URL stream ke setting Media → Radio

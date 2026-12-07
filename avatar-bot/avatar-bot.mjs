@@ -186,17 +186,57 @@ function moveErrorReply(e) {
   return '⚠️ Gagal masuk room itu, bosque — mungkin room-nya private / penuh / id-nya salah. Pastikan akun iDenis udah di-invite ke room itu.';
 }
 
+// Pilih outfit dari daftar berdasarkan nomor ("2") atau sebagian nama
+// ("casual"). Balik outfit-nya atau null kalau tidak ketemu.
+function pickOutfit(outfits, arg) {
+  if (!arg) return null;
+  if (/^\d+$/.test(arg)) return outfits[Number(arg) - 1] || null;
+  return outfits.find((o) => o.name.toLowerCase().includes(arg.toLowerCase())) || null;
+}
+
+// Pakai outfit nomor ke-n di room ini, tanpa balas chat (biar room
+// orang lain tetap diam). Balik nama outfit kalau berhasil, null kalau
+// gagal — kegagalan cuma dicatat di log.
+async function wearOutfitNumber(bot, room, n) {
+  try {
+    const outfits = await listOutfits(bot.client);
+    const pick = outfits[n - 1];
+    if (!pick) { console.log(`⚠️ Outfit no. ${n} nggak ada (cuma ${outfits.length} outfit tersimpan).`); return null; }
+    await new Promise((r) => setTimeout(r, 2000)); // kasih waktu avatar kelar masuk room
+    await room.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
+    console.log(`👕 Bot ganti ke outfit no. ${n}: "${pick.name}" di room ${room.name || room.id}`);
+    return pick.name;
+  } catch (e) {
+    console.error(`ganti outfit no. ${n} gagal:`, e.message);
+    return null;
+  }
+}
+
 // Jalankan perintah pindah/pulang: balas konfirmasi, pindah bot,
 // umumkan kedatangan kalau room tujuannya room rumah (di room orang
-// lain bot diam saja, cuma nunggu perintah admin).
-async function handleMove(bot, reply, targetId) {
+// lain bot diam saja, cuma nunggu perintah admin). Kalau outfitNo
+// diisi, bot langsung pakai outfit nomor itu begitu sampai di room
+// tujuan (diam-diam, tanpa ngomong di room orang).
+async function handleMove(bot, reply, targetId, outfitNo = null) {
   const home = targetId === HOME_ROOM_ID;
   if (bot.rooms.has(targetId) && bot.rooms.size === 1) {
     await reply(home ? 'Gue udah di rumah, bosque 🎵' : 'Gue udah di room itu, bosque 🎵');
     return;
   }
-  await reply(home ? 'Siap bosque, gue pulang ke CIMOL GOBLOG... 🎵' : 'Siap bosque, gue OTW ke room itu... 🎵');
+  let outfitName = null;
+  if (outfitNo) {
+    const outfits = await listOutfits(bot.client).catch(() => []);
+    outfitName = outfits[outfitNo - 1]?.name || null;
+  }
+  await reply(home ? 'Siap bosque, gue pulang ke CIMOL GOBLOG... 🎵'
+    : outfitName ? `Siap bosque, gue OTW ke room itu... sampai sana gue langsung pakai outfit no. ${outfitNo} ("${outfitName}") 🎵`
+    : outfitNo ? `Siap bosque, gue OTW ke room itu... 🎵 (outfit no. ${outfitNo} nggak ketemu di daftar, jadi gue pakai outfit yang sekarang)`
+    : 'Siap bosque, gue OTW ke room itu... 🎵');
   const target = await moveBotToRoom(bot, targetId);
+  if (outfitNo && outfitName) {
+    const worn = await wearOutfitNumber(bot, target, outfitNo);
+    if (!worn) console.log(`⚠️ Gagal pakai outfit no. ${outfitNo} setelah masuk room ${target.id}.`);
+  }
   if (target.id === HOME_ROOM_ID) await target.say(`Halo bosque! Gue cilok, udah balik ke rumah 🎵`);
   console.log(`${home ? '🏠 Bot pulang' : '🚪 Bot pindah'} ke room: ${target.name || targetId} (${target.id})`);
 }
@@ -324,9 +364,7 @@ async function doOutfit(bot, room, reply, arg) {
       await reply(`Outfit gue:\n${list}\nKetik outfit <nama/nomor> buat ganti.`);
       return;
     }
-    const pick = /^\d+$/.test(arg)
-      ? outfits[Number(arg) - 1]
-      : outfits.find((o) => o.name.toLowerCase().includes(arg.toLowerCase()));
+    const pick = pickOutfit(outfits, arg);
     if (!pick) { await reply(`Outfit "${arg}" nggak ketemu. Ketik outfit buat liat daftarnya.`); return; }
     await room.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
     await reply(`Siap bosque, gue ganti ke outfit "${pick.name}" 🎵`);
@@ -363,7 +401,7 @@ function registerControlCommands(bot) {
     try {
       const targetId = parseRoomId((ctx.argText || '').trim());
       if (!targetId) { await ctx.reply('Kasih id room-nya, bosque. Contoh: !room 297943180-227 atau paste link room-nya.'); return; }
-      await handleMove(ctx.bot, (m) => ctx.reply(m), targetId);
+      await handleMove(ctx.bot, (m) => ctx.reply(m), targetId, 2);
     } catch (e) {
       console.error('!room gagal:', e.message);
       await ctx.reply(moveErrorReply(e));
@@ -386,7 +424,7 @@ function registerControlCommands(bot) {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> atau "cilok masuk room <id room>" (pindah ke room lain), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> atau "cilok masuk room <id room>" (pindah ke room lain — begitu sampai, bot langsung pakai outfit no. 2), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -562,6 +600,13 @@ if (process.argv.includes('--test')) {
     const label = !got ? null : `kick:${got.target}`;
     console.log(`  "${input}" -> ${label} ${label === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
   }
+  // Tes pilih outfit (nomor / sebagian nama).
+  console.log('\n--- Tes pilih outfit ---');
+  const fakeOutfits = [{ name: 'Casual', pids: ['1'] }, { name: 'Formal', pids: ['2'] }, { name: 'Party', pids: ['3'] }];
+  for (const [arg, expect] of [['2', 'Formal'], ['formal', 'Formal'], ['cas', 'Casual'], ['9', null], ['nggak ada', null], ['', null]]) {
+    const got = pickOutfit(fakeOutfits, arg);
+    console.log(`  "${arg}" -> ${got?.name || null} ${(got?.name || null) === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
+  }
   process.exit(0);
 }
 
@@ -703,7 +748,7 @@ async function runBotForever() {
                 await handleMove(bot, (m) => message.reply(m), HOME_ROOM_ID);
                 return;
               }
-              await handleMove(bot, (m) => message.reply(m), move.roomId);
+              await handleMove(bot, (m) => message.reply(m), move.roomId, 2);
             } catch (e) {
               console.error('perintah pindah gagal:', e.message);
               await message.reply(moveErrorReply(e)).catch(() => {});
