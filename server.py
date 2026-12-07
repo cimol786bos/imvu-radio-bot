@@ -179,11 +179,18 @@ def _save_yt_cache():
         pass
 
 
-def youtube_audio_url(vid):
-    """Ambil link audio langsung sebuah video YouTube (tanpa download)."""
+def youtube_audio_url(vid, player_client=None):
+    """Ambil link audio langsung sebuah video YouTube (tanpa download).
+    player_client bisa diisi (ios/tv/android/web) buat nyoba client lain
+    kalau client default diblokir."""
     cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist",
            "-f", "bestaudio[ext=m4a]/bestaudio/best",
            "--get-url", f"https://www.youtube.com/watch?v={vid}"]
+    if player_client:
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist",
+               "--extractor-args", f"youtube:player_client={player_client}",
+               "-f", "bestaudio[ext=m4a]/bestaudio/best",
+               "--get-url", f"https://www.youtube.com/watch?v={vid}"]
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
     url = (out.stdout or "").strip().splitlines()
     return url[0].strip() if url else ""
@@ -197,16 +204,26 @@ def youtube_audio_url(vid):
 YT_INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 
 
-def _innertube(endpoint, body):
+def _innertube(endpoint, body, client="ANDROID", version="20.10.38"):
     body = dict(body)
-    body["context"] = {"client": {"clientName": "ANDROID",
-                                  "clientVersion": "20.10.38",
-                                  "hl": "id", "gl": "ID"}}
+    ctx_client = {"clientName": client, "clientVersion": version,
+                  "hl": "id", "gl": "ID"}
+    uas = {"ANDROID": "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+           "IOS": "com.google.ios.youtube/19.09.3 (iPhone14,3; U; CPU iOS 17_0 like Mac OS X)",
+           "WEB": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+           "TVHTML5": "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/6.0 TV Safari/537.36"}
+    if client == "IOS":
+        # Client iOS butuh konteks perangkat lengkap, kalau tidak YouTube
+        # menolak dengan HTTP 400.
+        ctx_client.update({"deviceMake": "Apple", "deviceModel": "iPhone14,3",
+                           "osName": "iOS", "osVersion": "17.0",
+                           "userAgent": uas["IOS"]})
+    body["context"] = {"client": ctx_client}
     req = urllib.request.Request(
         f"https://www.youtube.com/youtubei/v1/{endpoint}?key={YT_INNERTUBE_KEY}&prettyPrint=false",
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json",
-                 "User-Agent": "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"})
+                 "User-Agent": uas.get(client, uas["ANDROID"])})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode("utf-8"))
 
@@ -256,20 +273,28 @@ def innertube_search(query):
         return None
 
 
-def innertube_audio_url(vid):
-    """Link audio langsung dari API player (pilih audio/mp4 128k kalau ada)."""
+def innertube_audio_url(vid, client="ANDROID", version="20.10.38"):
+    """Link audio langsung dari API player (pilih audio/mp4 128k kalau ada).
+    Client bisa diganti (ANDROID/WEB/IOS/TVHTML5) — IP server cloud kadang
+    cuma diblokir buat client tertentu."""
     try:
-        data = _innertube("player", {"videoId": vid})
+        data = _innertube("player", {"videoId": vid}, client, version)
+        ps = data.get("playabilityStatus", {}) or {}
         fmts = data.get("streamingData", {}).get("adaptiveFormats", []) or []
+        if not fmts:
+            print(f"   Innertube player {client}: tanpa streamingData "
+                  f"(status={ps.get('status')}, alasan={ps.get('reason', '')[:80]})")
+            return ""
         aud = [f for f in fmts if (f.get("mimeType") or "").startswith("audio/") and f.get("url")]
         if not aud:
+            print(f"   Innertube player {client}: ada {len(fmts)} format, tanpa audio ber-URL")
             return ""
         mp4 = [f for f in aud if (f.get("mimeType") or "").startswith("audio/mp4")]
         pool = mp4 or aud
         pool.sort(key=lambda f: f.get("bitrate", 0), reverse=True)
         return pool[0]["url"]
     except Exception as e:
-        print(f"   Innertube player gagal: {e}")
+        print(f"   Innertube player {client} gagal: {e}")
         return ""
 
 
@@ -309,14 +334,38 @@ def youtube_search(query):
             return None
 
     def _url_for(vid):
-        """Link audio langsung: coba yt-dlp dulu, kalau kosong pakai Innertube."""
-        try:
-            u = youtube_audio_url(vid)
-            if u:
-                return u
-        except Exception:
-            pass
-        return innertube_audio_url(vid)
+        """Link audio langsung: coba BANYAK client barengan (paralel), yang
+        pertama berhasil dipakai. IP server cloud kadang diblokir YouTube
+        buat client tertentu doang, jadi nyoba satu-satu itu buang waktu."""
+        attempts = [
+            ("ytdlp", lambda: youtube_audio_url(vid)),
+            ("ytdlp-ios", lambda: youtube_audio_url(vid, "ios")),
+            ("ytdlp-tv", lambda: youtube_audio_url(vid, "tv")),
+            ("ytdlp-android", lambda: youtube_audio_url(vid, "android")),
+            ("innertube-android", lambda: innertube_audio_url(vid, "ANDROID", "20.10.38")),
+        ]
+        found_url = {}
+
+        def _try(name, fn):
+            try:
+                u = fn()
+                if u:
+                    found_url[name] = u
+                    print(f"   URL audio ketemu lewat {name}")
+            except Exception as e:
+                print(f"   URL audio {name} gagal: {e}")
+
+        threads = [threading.Thread(target=_try, args=(n, f), daemon=True)
+                   for n, f in attempts]
+        for th in threads:
+            th.start()
+        deadline = time.time() + 35
+        while time.time() < deadline:
+            if found_url:
+                return next(iter(found_url.values()))
+            time.sleep(0.2)
+        print(f"   URL audio: semua {len(attempts)} jalur kosong buat {vid}")
+        return ""
 
     results = {}
 
