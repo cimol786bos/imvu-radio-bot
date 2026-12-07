@@ -219,13 +219,22 @@ def youtube_download_and_queue(query, user):
         with state_lock:
             if not any(t.get("file") == fname for t in LIBRARY):
                 LIBRARY.append(track)
-            song_queue.append(track)
-            pos = len(song_queue)
-        print(f"▶️ YouTube: '{title}' masuk antrean #{pos} (request {user})")
+            song_queue.insert(0, track)
+        skip_event.set()
+        print(f"▶️ YouTube: '{title}' langsung diputar (request {user})")
     except Exception as e:
         print(f"❌ YouTube gagal '{query}': {e}")
     finally:
         YT_PENDING.pop(query.lower(), None)
+
+
+def play_now(track, user):
+    """Masukkan lagu ke paling depan antrean dan potong lagu yang sedang
+    jalan, supaya langsung diputar. Dipakai !play (bukan !add)."""
+    with state_lock:
+        song_queue.insert(0, track)
+    skip_event.set()
+    return f"▶️ Langsung diputar: {track_label(track)} — request dari {user}"
 
 
 def queue_from_youtube(query, user):
@@ -238,7 +247,7 @@ def queue_from_youtube(query, user):
     threading.Thread(target=youtube_download_and_queue,
                      args=(query, user), daemon=True).start()
     return (f"🔍 '{query}' nggak ada di library. Lagi dicari di YouTube... "
-            f"download ±1 menit, nanti otomatis masuk antrean. Cek {PREFIX}queue ya.")
+            f"download ±1 menit, nanti langsung diputar (motong lagu yang lagi jalan).")
 
 
 # ---- Otak bot: perintah chat ala IMVU ----
@@ -257,7 +266,9 @@ def handle_command(user, message):
     if cmd in ("help", "bantuan", "commands", "menu"):
         return (f"🎵 {BOT_NAME} — ketik: !play <judul> • !add <judul> • !skip • "
                 f"!queue • !np • !library • !radio <genre> • !radio off • !help\n"
-                f"Kalau lagu nggak ada di library, !play cari otomatis di YouTube. "
+                f"!play langsung memutar lagu (motong lagu yang lagi jalan), "
+                f"!add cuma nambah ke antrean. Kalau lagu nggak ada di library, "
+                f"!play cari otomatis di YouTube. "
                 f"Contoh: !play Lagi Syantik, !play dangdut koplo, !yt Via Vallen Sayang")
 
     if cmd == "yt":
@@ -265,10 +276,7 @@ def handle_command(user, message):
             return "Ketik judulnya juga, contoh: !yt Via Vallen Sayang"
         t = find_track(arg)
         if t:
-            with state_lock:
-                song_queue.append(t)
-                pos = len(song_queue)
-            return f"✅ Ditambah ke antrean #{pos}: {track_label(t)} — request dari {user}"
+            return play_now(t, user)
         return queue_from_youtube(arg, user)
 
     if cmd in ("play", "p", "add"):
@@ -281,18 +289,15 @@ def handle_command(user, message):
             pool = [x for x in LIBRARY if x.get("genre", "").lower() == arg.lower()]
             if pool:
                 t = random.choice(pool)
-                with state_lock:
-                    song_queue.append(t)
-                    pos = len(song_queue)
-                return f"🎵 Genre {arg}: {track_label(t)} — request dari {user} (antrean #{pos})"
-            # Terakhir: cari di YouTube, download, masuk antrean.
-            return queue_from_youtube(arg, user)
-        with state_lock:
-            song_queue.append(t)
-            pos = len(song_queue)
-        if pos == 1 and now_playing is None:
-            return f"🎵 Now playing: {track_label(t)} — request dari {user}"
-        return f"✅ Ditambah ke antrean #{pos}: {track_label(t)} — request dari {user}"
+            else:
+                # Terakhir: cari di YouTube, download, langsung putar.
+                return queue_from_youtube(arg, user)
+        if cmd == "add":
+            with state_lock:
+                song_queue.append(t)
+                pos = len(song_queue)
+            return f"✅ Ditambah ke antrean #{pos}: {track_label(t)} — request dari {user}"
+        return play_now(t, user)
 
     if cmd in ("skip", "s", "next"):
         if now_playing is None and not song_queue:
