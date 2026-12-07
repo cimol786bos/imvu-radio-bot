@@ -98,9 +98,27 @@ if (!username || roomIds.length === 0) {
 
 console.log(`🎵 ${BOT_NAME} avatar-bot — login sebagai ${username} ...`);
 
-// Orang yang sudah pernah disapa (room:id + user id), supaya sapaan
-// "sudah di dalam room" tidak keulang tiap bot rejoin. Hidup selama proses.
-const welcomed = new Set();
+// Orang yang sudah disapa / sudah terlihat di room (kunci "roomId:userId").
+// Dipakai 3 jalur sapaan di bawah supaya tidak dobel, dan supaya orang
+// yang keluar lalu masuk lagi disapa lagi (kuncinya dihapus pas dia keluar).
+const seen = new Set();
+const greetKey = (roomId, userId) => `${roomId}:${userId}`;
+
+// Sapa satu orang di room. Kembalikan true kalau pesannya terkirim.
+async function greet(room, participant) {
+  try {
+    let user = participant.user;
+    if (!user) user = await participant.fetchUser().catch(() => undefined);
+    const name = user?.username;
+    if (!name || name === username) return false;
+    console.log(`👋 Sapa ${name} di ${room.name}`);
+    await room.say(`Welcome bosque ${name} enjoy in room 🎵`);
+    return true;
+  } catch (e) {
+    console.error(`❌ Gagal sapa di ${room.name}:`, e.message);
+    return false;
+  }
+}
 
 async function runBotForever() {
   // Loop selamanya: kalau login/IMVU putus atau proses ke-drop, tunggu
@@ -137,17 +155,10 @@ async function runBotForever() {
         });
       }
 
-      // Sapa orang yang masuk room — persis gaya yang user minta:
-      // "Welcome bosque <nama> enjoy in room"
+      // Jalur 1 — event: sapa orang yang masuk room, persis gaya yang
+      // user minta: "Welcome bosque <nama> enjoy in room"
       bot.on('participantJoin', async (participant, room) => {
-        try {
-          let user = participant.user;
-          if (!user) user = await participant.fetchUser().catch(() => undefined);
-          const name = user?.username;
-          if (!name || name === username) return;
-          console.log(`👋 Sapa ${name} di ${room.name}`);
-          await room.say(`Welcome bosque ${name} enjoy in room 🎵`);
-        } catch { /* abaikan: sapaan gagal tidak boleh mematikan bot */ }
+        if (await greet(room, participant)) seen.add(greetKey(room.id, participant.userId));
       });
 
       bot.on('roomJoin', (room) => console.log(`+ Masuk room: ${room.name} (${room.participants.size} orang di dalam)`));
@@ -163,19 +174,16 @@ async function runBotForever() {
       for (const { target, error } of failed) {
         console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
       }
-      // Sapa orang yang SUDAH ada di room pas bot masuk (mereka tidak
-      // memicu participantJoin). Sekali per orang per proses, biar tidak
-      // spam kalau bot rejoin.
+      // Jalur 2 — sapa orang yang SUDAH ada di room pas bot masuk (mereka
+      // tidak memicu participantJoin).
       for (const room of joined) {
         const others = [...room.participants.values()]
           .filter((p) => p.user?.username && p.user.username !== username)
-          .filter((p) => !welcomed.has(`${room.id}:${p.userId}`))
+          .filter((p) => !seen.has(greetKey(room.id, p.userId)))
           .slice(0, 5);
         for (const p of others) {
-          welcomed.add(`${room.id}:${p.userId}`);
-          console.log(`👋 Sapa ${p.user.username} di ${room.name} (sudah di dalam)`);
+          if (await greet(room, p)) seen.add(greetKey(room.id, p.userId));
           await new Promise((r) => setTimeout(r, 1500));
-          await room.say(`Welcome bosque ${p.user.username} enjoy in room 🎵`).catch(() => {});
         }
       }
       if (joined.length === 0) {
@@ -207,12 +215,34 @@ async function runBotForever() {
       }, 60_000);
       watchdog.unref();
 
+      // Jalur 3 — jaring pengaman: tiap 5 detik cek daftar orang di room.
+      // Kalau ada wajah baru yang belum disapa (misal event join-nya tidak
+      // sampai ke bot), sapa. Orang yang sudah keluar dihapus dari daftar,
+      // jadi kalau dia masuk lagi, disapa lagi.
+      const greetPoll = setInterval(() => {
+        for (const room of bot.rooms.values()) {
+          const present = new Set();
+          for (const p of room.participants.values()) {
+            const key = greetKey(room.id, p.userId);
+            present.add(key);
+            if (p.user?.username && p.user.username !== username && !seen.has(key)) {
+              void greet(room, p).then((ok) => { if (ok) seen.add(key); });
+            }
+          }
+          for (const key of [...seen]) {
+            if (key.startsWith(`${room.id}:`) && !present.has(key)) seen.delete(key);
+          }
+        }
+      }, 5_000);
+      greetPoll.unref();
+
       console.log('Bot jalan. Tekan Ctrl+C buat berhenti.');
       // Tunggu sampai koneksi IMVU putus (watchdog yang mendeteksi) — kalau
       // putus, loop luar akan login ulang. Sambil jalan, proses ini tetap
       // hidup karena koneksi IMVU-nya masih terbuka.
       await waitForDrop;
       clearInterval(watchdog);
+      clearInterval(greetPoll);
       try { await bot.stop(); } catch { /* abaikan */ }
       console.log('⚠️ Koneksi IMVU putus. Login ulang dalam 30 detik...');
     } catch (e) {
