@@ -63,7 +63,7 @@ const MUSIC_COMMANDS = ['play', 'add', 'skip', 'stop', 'queue', 'np', 'library',
 // "DJ Bro", atau disapa "bro" + kata musik. Jawabannya dari Gemini
 // (gratis) kalau GEMINI_API_KEY diisi; kalau belum, pakai jawaban bawaan.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 const AI_SYSTEM_PROMPT = `Kamu DJ Bro, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. Kalau ditanya lagu, arahkan ke !play. Jangan ngaku sebagai AI buatan perusahaan lain; kamu DJ Bro.`;
 

@@ -106,7 +106,7 @@ nyambung: nyapa balik, ngarahin ke `!play`, `!help`, dll).
    tambah variable baru: nama `GEMINI_API_KEY`, nilai kunci tadi →
    **Deploy ulang** service avatar-bot (biar variable kebaca).
 3. Selesai. Bot langsung jawab pakai Gemini (model default
-   `gemini-2.0-flash`; ganti lewat variable `GEMINI_MODEL` kalau mau).
+   `gemini-3.5-flash-lite`; ganti lewat variable `GEMINI_MODEL` kalau mau).
 
 > ⚠️ Kunci API itu rahasia kayak password — jangan kirim di chat,
 > jangan taruh di repo. Cuma di Variables Railway / file `.env` lokal.
