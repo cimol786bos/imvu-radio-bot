@@ -65,7 +65,7 @@ const MUSIC_COMMANDS = ['play', 'add', 'skip', 'stop', 'queue', 'np', 'library',
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu DJ Bro, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. Kalau ditanya lagu, arahkan ke !play. Jangan ngaku sebagai AI buatan perusahaan lain; kamu DJ Bro.`;
+const AI_SYSTEM_PROMPT = `Kamu DJ Bro, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu DJ Bro.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -96,14 +96,16 @@ async function askAI(text, username) {
 }
 
 // Jawaban bawaan kalau GEMINI_API_KEY belum diisi (atau AI-nya gagal).
+// Aturan: jangan tutup jawaban dengan ajakan !play / dengerin lagu —
+// user minta jawaban yang natural, tanpa CTA musik di akhir.
 function fallbackReply(text, username) {
   const t = text.toLowerCase();
-  if (/\b(halo|hai|hi|hello|pagi|siang|sore|malam)\b/.test(t)) return `Halo bosque ${username}! 👋 Lagi dengerin apa nih? Ketik !play + judul lagu buat request.`;
-  if (t.includes('lagu') || t.includes('musik') || t.includes('putar') || t.includes('play')) return `Mau denger lagu apa, bosque? Ketik !play <judul> — langsung diputar. !library buat liat semua lagu, !radio dangdut koplo buat mode koplo nonstop.`;
-  if (t.includes('help') || t.includes('bantu') || t.includes('perintah')) return `Ketik !help buat liat semua perintah DJ Bro, bosque. 🎵`;
-  if (t.includes('makasih') || t.includes('terima kasih') || t.includes('thanks')) return `Sama-sama bosque! 🎵 Enjoy in room ya.`;
-  if (t.includes('kamu siapa') || t.includes('siapa kamu')) return `Gue DJ Bro, asisten + DJ room ini, bosque. Request lagu tinggal !play <judul>.`;
-  return `Siap bosque ${username}! Gue DJ Bro — ketik !play <judul lagu> buat request, atau !help buat liat perintah. 🎵`;
+  if (/\b(halo|hai|hi|hello|pagi|siang|sore|malam)\b/.test(t)) return `Halo bosque ${username}! 👋 Ada yang bisa gue bantu?`;
+  if (t.includes('lagu') || t.includes('musik') || t.includes('putar') || t.includes('play')) return `Siap bosque, lagu apa yang mau diputer?`;
+  if (t.includes('help') || t.includes('bantu') || t.includes('perintah')) return `Perintahnya ada di !help, bosque.`;
+  if (t.includes('makasih') || t.includes('terima kasih') || t.includes('thanks')) return `Sama-sama bosque! 🎵`;
+  if (t.includes('kamu siapa') || t.includes('siapa kamu')) return `Gue DJ Bro, asisten + DJ room ini, bosque.`;
+  return `Siap bosque ${username}! Ada lagi yang bisa gue bantu?`;
 }
 
 function isChatForBot(text, message) {
