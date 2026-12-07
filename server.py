@@ -719,8 +719,7 @@ def queue_from_youtube(query, user):
     YT_PENDING[key] = True
     threading.Thread(target=youtube_stream_and_queue,
                      args=(query, user), daemon=True).start()
-    return (f"🔍 '{query}' nggak ada di library. Lagi disambungin langsung ke YouTube... "
-            f"sebentar lagi diputar (motong lagu yang lagi jalan).")
+    return f"🎵 OTW bosqueee, '{query}' 🎵"
 
 
 # ---- Otak bot: perintah chat ala IMVU ----
