@@ -310,6 +310,57 @@ if os.environ.get("YOUTUBE_COOKIES"):
         print(f"   Gagal menulis cookies: {e}")
 
 
+# ---- Node.js buat yt-dlp (di-download sendiri saat startup) ----
+# nixpacks.toml sudah minta nodejs, tapi di Railway node TETAP tidak ada
+# di PATH saat runtime (sama nasibnya dengan ffmpeg) — jadi server
+# download sendiri binary resmi Node.js (~30MB) dan extract ke folder
+# node/, lalu masukkan bin-nya ke PATH sebelum yt-dlp dipanggil.
+# Tanpa node, yt-dlp tidak bisa mecahin tantangan YouTube dan link audio
+# tidak akan pernah ketemu walau cookies sudah terpasang.
+NODE_VERSION = "22.12.0"
+NODE_URL = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-linux-x64.tar.xz"
+NODE_DIR = os.path.join(BASE, "node")
+NODE_BIN = os.path.join(NODE_DIR, f"node-v{NODE_VERSION}-linux-x64", "bin", "node")
+
+
+def ensure_node():
+    """Pastikan `node` bisa dipanggil yt-dlp. Kalau sudah ada di PATH,
+    pakai itu; kalau tidak, download + extract binary resmi Node.js."""
+    try:
+        if shutil.which("node"):
+            print(f"   Node.js buat yt-dlp: {shutil.which('node')}")
+            return True
+        if os.path.exists(NODE_BIN) and os.access(NODE_BIN, os.X_OK):
+            os.environ["PATH"] = os.path.dirname(NODE_BIN) + os.pathsep + os.environ.get("PATH", "")
+            print(f"   Node.js buat yt-dlp: {NODE_BIN} (dari download sebelumnya)")
+            return True
+        print("   Node.js belum ada — download binary Node.js (~30MB)...")
+        os.makedirs(NODE_DIR, exist_ok=True)
+        tar_path = os.path.join(BASE, "node.tar.xz")
+        _download_file(NODE_URL, tar_path)
+        import tarfile
+        with tarfile.open(tar_path, "r:xz") as tf:
+            tf.extractall(NODE_DIR)
+        # Filesystem tertentu (mis. workspace) tidak mempertahankan bit
+        # executable hasil extract — set manual supaya node bisa jalan.
+        bin_dir = os.path.dirname(NODE_BIN)
+        for name in os.listdir(bin_dir):
+            try:
+                os.chmod(os.path.join(bin_dir, name), 0o755)
+            except OSError:
+                pass
+        os.environ["PATH"] = os.path.dirname(NODE_BIN) + os.pathsep + os.environ.get("PATH", "")
+        out = subprocess.run([NODE_BIN, "--version"], capture_output=True, text=True, timeout=15)
+        print(f"   Node.js buat yt-dlp: {NODE_BIN} ({(out.stdout or '').strip()})")
+        return True
+    except Exception as e:
+        print(f"   ⚠️ Node.js gagal disiapkan ({e}) — YouTube tidak akan jalan.")
+        return False
+
+
+ensure_node()
+
+
 # ---- EJS: JS runtime buat yt-dlp mecahin tantangan YouTube ----
 # yt-dlp terbaru (2026.x) butuh JavaScript runtime + solver script buat
 # mecahin "signature" dan "n challenge" YouTube — tanpa ini, player
@@ -318,8 +369,6 @@ if os.environ.get("YOUTUBE_COOKIES"):
 # harus tersedia di container (lihat nixpacks.toml: nixPkgs nodejs),
 # dan solver-nya di-download sekali dari GitHub lalu di-cache.
 YTDLP_EJS = ["--js-runtimes", "node", "--remote-components", "ejs:github"]
-_node = shutil.which("node")
-print(f"   Node.js buat yt-dlp: {_node or 'TIDAK KETEMU (YouTube tidak akan jalan)'}")
 
 
 def cobalt_audio_url(vid):
