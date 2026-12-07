@@ -1,4 +1,4 @@
-# 🤖 DJ Bro — Avatar Bot IMVU
+# 🤖 cilok — Avatar Bot IMVU
 
 Avatar bot = akun avatar **khusus** yang kelihatan di room lo, duduk di
 sana, nyapa orang masuk, dan jawab perintah musik di chat room.
@@ -20,7 +20,7 @@ sana, nyapa orang masuk, dan jawab perintah musik di chat room.
 
 ## Langkah 1 — Bikin akun bot
 
-1. Daftar akun IMVU baru (email berbeda) — ini akun **DJ Bro**.
+1. Daftar akun IMVU baru (email berbeda) — ini akun **cilok**.
 2. Verifikasi email akun itu (biar bisa balas chat/IM).
 3. Dandanin avatarnya di IMVU (baju, nama) — ini yang dilihat orang di room.
 4. Dari akun **utama** lo, add akun bot sebagai teman.
@@ -56,7 +56,7 @@ cd .. && python3 server.py
 
 Kalau berhasil, di log muncul `✅ Login berhasil` dan
 `✅ Avatar bot masuk 1 room: <nama room>`, dan di IMVU room lo
-kelihatan avatar DJ Bro masuk dan nyapa.
+kelihatan avatar cilok masuk dan nyapa.
 
 ## Langkah 4 — Biar nyala 24/7 (deploy)
 
@@ -92,7 +92,7 @@ ngobrol bebas (asisten AI) — lihat bagian "Ngobrol bebas (AI)" di bawah.
 Bot membalas kalau diajak ngobrol:
 
 - **Dibisik (whisper)** ke bot, atau **DM** langsung ke akun bot
-- Menyebut **"DJ Bro"** di chat room, misal: `halo DJ Bro`, `DJ Bro, lagu apa yang hits?`
+- Menyebut **"cilok"** di chat room, misal: `halo cilok`, `cilok, lagu apa yang hits?`
 - **"bro" + kata musik**, misal: `bro putarkan dangdut koplo dong`
 
 Tanpa kunci API, bot jawab pakai **jawaban bawaan** (sederhana tapi

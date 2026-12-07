@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DJ Bro — IMVU Radio Bot</title>
+<title>cilok — IMVU Radio Bot</title>
 <style>
   *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f0f1a;color:#eee}
   header{background:linear-gradient(90deg,#7c3aed,#db2777);padding:20px 24px}
@@ -27,7 +27,7 @@
 </head>
 <body>
 <header>
-  <h1>🎵 DJ Bro — IMVU Radio Bot</h1>
+  <h1>🎵 cilok — IMVU Radio Bot</h1>
   <p>Bot radio buatan sendiri buat room IMVU lo. Request lagu, antrean jalan, stream 24/7.</p>
 </header>
 <main>
@@ -67,7 +67,7 @@
   <div class="card">
     <h2>💬 Simulator Chat IMVU — coba perintah bot di sini</h2>
     <p class="muted">Di IMVU asli, perintah ini diketik di chat room dan dibaca akun bot. Di sini logikanya sama persis, biar lo bisa ngetes sebelum deploy.</p>
-    <div class="chat" id="chat"><p class="sys">— DJ Bro masuk room. Ketik !help —</p></div>
+    <div class="chat" id="chat"><p class="sys">— cilok masuk room. Ketik !help —</p></div>
     <div class="row" style="margin-top:10px">
       <input id="chatUser" value="Guest" style="max-width:120px">
       <input id="chatMsg" placeholder="Ketik !play SoundHelix Song 2" onkeydown="if(event.key==='Enter')sendChat()">
@@ -135,7 +135,7 @@ async function sendChat(){
   const msg = document.getElementById('chatMsg').value.trim(); if(!msg) return;
   addChat(user, msg); document.getElementById('chatMsg').value='';
   const r = await api('/api/chat','POST',{user, message:msg});
-  if(r.reply) addChat('🤖 DJ Bro', r.reply, 'bot');
+  if(r.reply) addChat('🤖 cilok', r.reply, 'bot');
   refresh();
 }
 refresh(); setInterval(refresh, 8000);

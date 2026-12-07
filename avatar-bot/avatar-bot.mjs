@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * DJ Bro — Avatar Bot IMVU
+ * cilok — Avatar Bot IMVU
  * ========================
- * Avatar bot-nya DJ Bro. Akun avatar khusus (BUKAN akun utama lo) login ke
+ * Avatar bot-nya cilok. Akun avatar khusus (BUKAN akun utama lo) login ke
  * IMVU, masuk ke room lo, kelihatan sama semua orang di room, dan jawab
  * perintah musik di chat room.
  *
@@ -42,7 +42,7 @@ import { Client } from '@imvu/client';
 
 const RADIO_URL = (process.env.RADIO_URL || 'http://localhost:8000').replace(/\/$/, '');
 const PREFIX = process.env.BOT_PREFIX || '!';
-const BOT_NAME = process.env.BOT_NAME || 'DJ Bro';
+const BOT_NAME = process.env.BOT_NAME || 'cilok';
 
 // Teruskan satu perintah chat ke otak bot di radio server, kembalikan balasannya.
 async function radioChat(user, message) {
@@ -60,12 +60,12 @@ const MUSIC_COMMANDS = ['play', 'add', 'skip', 'stop', 'queue', 'np', 'library',
 
 // ---- Ngobrol bebas (asisten AI) ----
 // Bot membalas kalau diajak ngobrol: dibisik (whisper), di-DM, disebut
-// "DJ Bro", atau disapa "bro" + kata musik. Jawabannya dari Gemini
+// "cilok", atau disapa "bro" + kata musik. Jawabannya dari Gemini
 // (gratis) kalau GEMINI_API_KEY diisi; kalau belum, pakai jawaban bawaan.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu DJ Bro, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu DJ Bro.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: Bahasa Indonesia santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -104,13 +104,14 @@ function fallbackReply(text, username) {
   if (t.includes('lagu') || t.includes('musik') || t.includes('putar') || t.includes('play')) return `Siap bosque, lagu apa yang mau diputer?`;
   if (t.includes('help') || t.includes('bantu') || t.includes('perintah')) return `Perintahnya ada di !help, bosque.`;
   if (t.includes('makasih') || t.includes('terima kasih') || t.includes('thanks')) return `Sama-sama bosque! 🎵`;
-  if (t.includes('kamu siapa') || t.includes('siapa kamu')) return `Gue DJ Bro, asisten + DJ room ini, bosque.`;
+  if (t.includes('kamu siapa') || t.includes('siapa kamu')) return `Gue cilok, asisten + DJ room ini, bosque.`;
   return `Siap bosque ${username}! Ada lagi yang bisa gue bantu?`;
 }
 
 function isChatForBot(text, message) {
   if (message.whisper) return true;
   if (message.source?.type === 'conversation') return true; // DM langsung ke bot
+  if (/\bcilok\b/i.test(text)) return true;
   if (/\bdj\s*bro\b/i.test(text) || /\bdjbro\b/i.test(text)) return true;
   if (/^\s*(dj|bot)\b/i.test(text)) return true;
   if (/^\s*(hai|halo|hi|hello)\s+(dj|bot)\b/i.test(text)) return true;
@@ -147,10 +148,10 @@ if (process.argv.includes('--test')) {
   // Tes ngobrol bebas (tanpa login IMVU).
   console.log(`\n--- Tes ngobrol (mode AI: ${GEMINI_API_KEY ? 'Gemini' : 'jawaban bawaan'}) ---`);
   const chats = [
-    ['Bimo', 'halo DJ Bro', false],
-    ['Sinta', 'DJ Bro, lagu apa yang lagi hits?', false],
+    ['Bimo', 'halo cilok', false],
+    ['Sinta', 'cilok, lagu apa yang lagi hits?', false],
     ['Raka', 'bro putarkan dangdut koplo dong', false],
-    ['Bimo', 'makasih DJ Bro', false],
+    ['Bimo', 'makasih cilok', false],
     ['Sinta', 'lagunya enak banget', false],
   ];
   for (const [user, msg, whisper] of chats) {
@@ -249,7 +250,7 @@ async function runBotForever() {
 
       // Daftarkan tiap perintah musik: teruskan ke radio server, balas jawabannya di room.
       for (const name of MUSIC_COMMANDS) {
-        const options = { description: `Perintah musik DJ Bro: ${PREFIX}${name}` };
+        const options = { description: `Perintah musik cilok: ${PREFIX}${name}` };
         if (name === 'skip') { options.cooldown = 10_000; }
         if (name === 'stop') { options.permission = 'moderator'; }
         bot.command(name, options, async (ctx) => {
@@ -265,7 +266,7 @@ async function runBotForever() {
       }
 
       // Ngobrol bebas (asisten AI): balas kalau ada yang ngajak ngobrol
-      // bot — dibisik, di-DM, nyebut "DJ Bro", atau "bro" + kata musik.
+      // bot — dibisik, di-DM, nyebut "cilok", atau "bro" + kata musik.
       // Perintah !... tidak sampai sini (sudah ditangani di atas).
       bot.on('message', async (message) => {
         try {

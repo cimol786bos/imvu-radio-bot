@@ -1,4 +1,4 @@
-# DJ Bro memakai Python stdlib + 2 paket ini:
+# cilok memakai Python stdlib + 2 paket ini:
 # - yt-dlp: cari + download audio dari YouTube buat !play / !yt
 # - imageio-ffmpeg: binary ffmpeg statis (dipakai kalau ffmpeg tidak
 #   ter-install di server, misal di Railway)

@@ -1,4 +1,4 @@
-# 🎵 DJ Bro — IMVU Radio Bot (buatan sendiri)
+# 🎵 cilok — IMVU Radio Bot (buatan sendiri)
 
 Bot radio buat room IMVU lo, **tanpa langganan layanan bot**.
 Server ini yang muterin lagu, ngatur antrean, dan jawab perintah chat.
@@ -141,7 +141,7 @@ muter genre itu sampai lo ketik `!radio off`.
 ## Ubah setting
 
 Edit `config.json`:
-- `bot_name` — nama bot di chat (default: DJ Bro)
+- `bot_name` — nama bot di chat (default: cilok)
 - `room_name` — nama room lo
 - `prefix` — awalan perintah (default: `!`)
 - `port` — port server (default: 8000)

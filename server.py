@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-IMVU Radio Bot — DJ Bro
+IMVU Radio Bot — cilok
 =======================
 Bot radio buat room IMVU, dibuat dari nol, tanpa layanan berbayar.
 
@@ -54,7 +54,7 @@ def load_json(path, default):
 
 
 CONFIG = load_json(os.path.join(BASE, "config.json"), {})
-BOT_NAME = CONFIG.get("bot_name", "DJ Bro")
+BOT_NAME = CONFIG.get("bot_name", "cilok")
 ROOM_NAME = CONFIG.get("room_name", "Room Gue")
 PREFIX = CONFIG.get("prefix", "!")
 PORT = int(os.environ.get("PORT", CONFIG.get("port", 8000)))
