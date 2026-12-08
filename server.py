@@ -219,32 +219,58 @@ def ensure_demo_songs():
     """Download lagu kalau file MP3-nya belum ada (misal pas deploy
     dari GitHub, karena file biner MP3 tidak ikut ter-upload).
     Tiap lagu boleh punya "url" sendiri di library.json; kalau tidak ada,
-    pakai pola SoundHelix."""
-    for t in LIBRARY:
-        fn = t.get("file") or ""
-        if not fn.lower().endswith(".mp3"):
-            continue
-        path = os.path.join(MUSIC_DIR, fn)
-        if os.path.exists(path):
-            continue
-        url = t.get("url") or f"https://www.soundhelix.com/examples/mp3/{fn}"
-        try:
-            os.makedirs(MUSIC_DIR, exist_ok=True)
-            if "youtube.com" in url or "youtu.be" in url:
-                # Lagu dari YouTube: download ulang pakai yt-dlp, karena
-                # link audio YouTube tidak bisa di-download langsung.
-                vid_m = YT_URL_RE.search(url)
-                if vid_m:
-                    print(f"   Download lagu YouTube: {fn} ...")
-                    download_youtube_mp3(vid_m.group(1))
-                else:
-                    print(f"   Skip {fn}: link YouTube tidak bisa dibaca")
+    pakai pola SoundHelix.
+    PENTING: download diulang terus (tiap 5 menit) sampai semua file ada.
+    Dulu cuma dicoba sekali saat boot — kalau pas boot YouTube lagi
+    ngeblok IP server, semua lagu gagal dan radio diam selamanya sampai
+    ada yang redeploy manual. Sekarang container yang boot di tengah
+    blokir akan sembuh sendiri begitu blokirnya lepas, tanpa redeploy
+    dan tanpa cookies baru."""
+    while not stop_event.is_set():
+        missing = []
+        for t in LIBRARY:
+            fn = t.get("file") or ""
+            if not fn.lower().endswith(".mp3"):
                 continue
-            print(f"   Download lagu: {fn} ...")
-            urllib.request.urlretrieve(url, path)
-            print(f"   OK: {fn} ({os.path.getsize(path)} bytes)")
-        except Exception as e:
-            print(f"   Gagal download {fn}: {e} (lagu ini akan di-skip)")
+            path = os.path.join(MUSIC_DIR, fn)
+            # File 0 byte / rusak (sisa download gagal) dianggap belum ada
+            if os.path.exists(path):
+                try:
+                    if os.path.getsize(path) > 1024:
+                        continue
+                except OSError:
+                    pass
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            missing.append((t, fn, path))
+        if not missing:
+            # Semua lagu ada — cek lagi nanti (lagu baru bisa masuk library)
+            stop_event.wait(300)
+            continue
+        for t, fn, path in missing:
+            if stop_event.is_set():
+                return
+            url = t.get("url") or f"https://www.soundhelix.com/examples/mp3/{fn}"
+            try:
+                os.makedirs(MUSIC_DIR, exist_ok=True)
+                if "youtube.com" in url or "youtu.be" in url:
+                    # Lagu dari YouTube: download ulang pakai yt-dlp, karena
+                    # link audio YouTube tidak bisa di-download langsung.
+                    vid_m = YT_URL_RE.search(url)
+                    if vid_m:
+                        print(f"   Download lagu YouTube: {fn} ...")
+                        download_youtube_mp3(vid_m.group(1))
+                    else:
+                        print(f"   Skip {fn}: link YouTube tidak bisa dibaca")
+                    continue
+                print(f"   Download lagu: {fn} ...")
+                urllib.request.urlretrieve(url, path)
+                print(f"   OK: {fn} ({os.path.getsize(path)} bytes)")
+            except Exception as e:
+                print(f"   Gagal download {fn}: {e} (coba lagi 5 menit lagi)")
+        stop_event.wait(300)
 
 # ---- State (dipakai bareng producer + HTTP handler) ----
 state_lock = threading.Lock()
