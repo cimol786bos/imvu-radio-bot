@@ -264,6 +264,24 @@ def ensure_demo_songs():
                 except OSError:
                     pass
             missing.append((t, fn, path))
+        # Bersihkan sisa download gagal (file sumber yt-dlp yang tidak
+        # jadi MP3, file .part, dsb.) — ini bukan lagu library, cuma
+        # makan tempat di volume. Penting: volume cuma 500 MB, jadi
+        # sisa gagal konversi sebesar satu album bisa bikin lagu lain
+        # tidak muat ('No space left on device').
+        try:
+            keep = {t.get("file") for t in LIBRARY}
+            for fn in os.listdir(MUSIC_DIR):
+                if fn in keep:
+                    continue
+                if fn.lower().endswith((".webm", ".m4a", ".opus", ".part", ".ytdl", ".temp", ".tmp")):
+                    try:
+                        os.remove(os.path.join(MUSIC_DIR, fn))
+                        print(f"   🧹 Bersihkan sisa download: {fn}")
+                    except OSError:
+                        pass
+        except OSError:
+            pass
         if not missing:
             # Semua lagu ada — cek lagi nanti (lagu baru bisa masuk library)
             stop_event.wait(300)
