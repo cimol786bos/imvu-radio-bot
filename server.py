@@ -701,6 +701,9 @@ def youtube_stream_and_queue(query, user):
             print(f"❌ YouTube: '{title}' kepanjangan ({duration//60} mnt, maks 15 mnt).")
             return
         if stream_url and FFMPEG_EXE:
+            # User sengaja play lagi lagu yang pernah dihapus: boleh
+            # diarsipkan lagi (hapus tanda "removed").
+            REMOVED_FILES.discard(f"yt-{vid}.mp3")
             track = {"title": title, "artist": "YouTube", "genre": "youtube",
                      "stream_url": stream_url, "bitrate_kbps": 128,
                      "vid": vid, "query": query, "user": user}
@@ -1016,6 +1019,9 @@ def youtube_archive_to_library(vid, title, duration=0):
         with state_lock:
             if any(t.get("file") == fname for t in LIBRARY):
                 return  # sudah ada di library
+            if fname in REMOVED_FILES:
+                print(f"   💾 Skip arsip '{title}': lagu ini baru saja dihapus dari library.")
+                return
         path = os.path.join(MUSIC_DIR, fname)
         if not os.path.exists(path):
             print(f"   💾 Arsip ke library: download '{title}' ...")
@@ -1030,6 +1036,60 @@ def youtube_archive_to_library(vid, title, duration=0):
         print(f"   💾 '{title}' masuk library ({len(LIBRARY)} lagu) — Auto DJ ikut muterin.")
     except Exception as e:
         print(f"   💾 Arsip '{title}' gagal: {e}")
+
+
+# File lagu yang sengaja dihapus dari library (tombol Hapus) — arsip
+# otomatis tidak boleh menghidupkannya lagi kalau download-nya masih
+# jalan saat lagu dihapus. Kalau user sengaja !play lagu itu lagi,
+# entrinya dibuang dari sini (di youtube_stream_and_queue).
+REMOVED_FILES = set()
+
+
+def remove_from_library(file=None, title=None):
+    """Hapus lagu dari library radio (dipakai tombol Hapus di dashboard).
+    Hapus dari LIBRARY + antrean + library.json, hapus file MP3-nya,
+    dan kalau lagu itu sedang diputar, loncat ke lagu berikut.
+    Balik (ok, payload)."""
+    target = None
+    with state_lock:
+        for t in LIBRARY:
+            if file and t.get("file") == file:
+                target = t
+                break
+            if not file and title:
+                # Cocok dua arah: "Lagi Syantik" maupun label lengkap
+                # "Lagi Syantik — Om Adella" (format now_playing).
+                tl = title.lower()
+                tt = t.get("title", "").lower()
+                if tl == tt or tl in tt or tt in tl:
+                    target = t
+                    break
+        if not target:
+            return False, {"error": "Lagu tidak ada di library radio."}
+        LIBRARY[:] = [t for t in LIBRARY if t is not target]
+        song_queue[:] = [t for t in song_queue
+                         if not (t.get("file") == target.get("file")
+                                 or (t.get("stream_url")
+                                     and t.get("title") == target.get("title")))]
+        was_playing = (now_playing is not None
+                       and (now_playing.get("file") == target.get("file")
+                            or (not now_playing.get("file")
+                                and now_playing.get("title") == target.get("title"))))
+        if target.get("file"):
+            REMOVED_FILES.add(target["file"])
+    save_library()
+    fn = target.get("file") or ""
+    if fn:
+        try:
+            os.remove(os.path.join(MUSIC_DIR, fn))
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"   ⚠️ Gagal hapus file {fn}: {e}")
+    if was_playing:
+        skip_event.set()
+    print(f"🗑️ Lagu dihapus dari library radio: {track_label(target)}")
+    return True, {"removed": target, "library_size": len(LIBRARY)}
 
 
 def play_now(track, user):
@@ -1425,6 +1485,10 @@ class Handler(BaseHTTPRequestHandler):
             if not job:
                 return self._json({"ok": False, "error": "tidak ada job itu"}, code=404)
             return self._json({"ok": True, "status": job["status"], "track": job["track"], "error": job.get("error")})
+        if path == "/api/library/remove":
+            # Hapus lagu dari library radio (tombol Hapus di dashboard).
+            ok, payload = remove_from_library(body.get("file"), body.get("title"))
+            return self._json({"ok": ok, **payload}, code=200 if ok else 404)
         self.send_error(404, "Not found")
 
     def do_OPTIONS(self):
