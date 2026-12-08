@@ -891,8 +891,8 @@ def start_url_add(url, genre=None, title_override=None, artist_override=None):
         if not found:
             return False, {"error": f"'{query}' tidak ketemu di YouTube."}
         vid, yt_title, duration, _u = found
-        if duration and duration > 900:
-            return False, {"error": f"Lagunya kepanjangan ({duration // 60} mnt, maks 15 mnt)."}
+        if duration and duration > 5400:
+            return False, {"error": f"Lagunya kepanjangan ({duration // 60} mnt, maks 90 mnt)."}
         fname = f"yt-{vid}.mp3"
         with state_lock:
             if any(t.get("file") == fname for t in LIBRARY):
@@ -915,8 +915,8 @@ def start_url_add(url, genre=None, title_override=None, artist_override=None):
         meta = youtube_meta_from_url(url)
         if not meta:
             return False, {"error": "Link YouTube tidak bisa dibaca. Coba link lain."}
-        if meta.get("duration") and meta["duration"] > 900:
-            return False, {"error": f"Lagunya kepanjangan ({meta['duration'] // 60} mnt, maks 15 mnt)."}
+        if meta.get("duration") and meta["duration"] > 5400:
+            return False, {"error": f"Lagunya kepanjangan ({meta['duration'] // 60} mnt, maks 90 mnt)."}
         track = {"title": title_override or meta["title"],
                  "artist": artist_override or meta["artist"],
                  "genre": genre or "youtube",
@@ -1006,14 +1006,14 @@ def youtube_archive_to_library(vid, title, duration=0):
     tidak ada yang request — cara kerja radio playlist seperti
     moel.kidvu.web.id: semua yang pernah dicari/diputar jadi koleksi
     permanen. Jalan di background thread, tidak mengganggu lagu yang
-    sedang diputar. Lagu di atas 15 menit tidak disimpan."""
+    sedang diputar. Lagu di atas 90 menit tidak disimpan."""
     try:
         dur = duration or 0
         if not dur:
             meta = innertube_meta(vid)
             dur = (meta or {}).get("duration") or 0
-        if not dur or dur > 900:
-            print(f"   💾 Skip arsip '{title}': durasi {dur or 'tidak diketahui'} (maks 15 mnt).")
+        if not dur or dur > 5400:
+            print(f"   💾 Skip arsip '{title}': durasi {dur or 'tidak diketahui'} (maks 90 mnt).")
             return
         fname = f"yt-{vid}.mp3"
         with state_lock:
