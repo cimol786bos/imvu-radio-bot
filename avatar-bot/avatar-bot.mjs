@@ -236,9 +236,7 @@ async function handleMove(bot, reply, targetId, outfitNo = DEFAULT_OUTFIT_NO) {
     outfitName = outfits[outfitNo - 1]?.name || null;
   }
   await reply(home ? 'Siap bosque, gue pulang ke CIMOL GOBLOG... 🎵'
-    : outfitName ? `Siap bosque, gue OTW ke room itu... sampai sana gue langsung pakai outfit no. ${outfitNo} ("${outfitName}") 🎵`
-    : outfitNo ? `Siap bosque, gue OTW ke room itu... 🎵 (outfit no. ${outfitNo} nggak ketemu di daftar, jadi gue pakai outfit yang sekarang)`
-    : 'Siap bosque, gue OTW ke room itu... 🎵');
+    : 'siap bos otw rusuh');
   const target = await moveBotToRoom(bot, targetId);
   if (outfitNo && outfitName) {
     const worn = await wearOutfitNumber(bot, target, outfitNo);
