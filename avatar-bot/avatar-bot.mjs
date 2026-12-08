@@ -461,6 +461,11 @@ async function askAI(text, username) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    // Timeout 8 detik: kalau Gemini lemot, batalkan dan langsung pakai
+    // jawaban bawaan — jangan bikin room nunggu. (Pesan masuk diproses
+    // berurutan per room, jadi satu panggilan AI yang nggantung bakal
+    // menahan semua balasan berikutnya.)
+    signal: AbortSignal.timeout(8000),
     body: JSON.stringify({
       system_instruction: { parts: [{ text: AI_SYSTEM_PROMPT }] },
       contents,
@@ -744,6 +749,9 @@ async function runBotForever() {
         client,
         prefix: PREFIX,
         admins: (process.env.BOT_ADMINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+        // Kirim lebih cepat: 5 pesan / 5 detik per room (default 3/5 detik).
+        // Balasan masih antre di limiter ini, jadi naikkan secukupnya saja.
+        rateLimit: { messages: 5, perMs: 5_000 },
         // Rejoin otomatis kalau server IMVU nge-drop bot, termasuk kalau
         // ke-boot dari room. Delays = jeda antar percobaan rejoin.
         rejoin: { afterBoot: true, delays: [5_000, 15_000, 30_000, 60_000] },
@@ -831,7 +839,7 @@ async function runBotForever() {
             return;
           }
           if (!isChatForBot(text, message)) return;
-          if (Date.now() - lastAiReplyAt < 3000) return; // anti-spam
+          if (Date.now() - lastAiReplyAt < 1500) return; // anti-spam
           lastAiReplyAt = Date.now();
           let reply = null;
           try { reply = await askAI(text, message.author.username); }
