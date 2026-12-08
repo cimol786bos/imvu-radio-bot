@@ -556,6 +556,21 @@ def _url_ok(url):
         return False
 
 
+_KEEP_SEARCH_PUNCT = set("-'\"&.,()/ :;!?+_#")
+
+
+def _clean_search_query(query):
+    """Bersihkan judul pencarian dari emoji/simbol hiasan — pencarian
+    YouTube sering ngaco (balik video yang tidak nyambung, misal
+    SpongeBob buat query breakbeat) kalau query penuh emoji, misal
+    '...🎵...🔥'. Huruf/angka/spasi dan tanda baca biasa dipertahankan;
+    kalau hasil bersihnya kosong, pakai query asli."""
+    cleaned = "".join(ch for ch in (query or "")
+                      if ch.isalnum() or ch.isspace() or ch in _KEEP_SEARCH_PUNCT)
+    cleaned = " ".join(cleaned.split())
+    return cleaned or (query or "")
+
+
 def youtube_search(query, need_url=True):
     """Cari di YouTube, kembalikan (video_id, judul, durasi_detik,
     url_audio_langsung) hasil pertama, atau None kalau tidak ketemu /
@@ -567,6 +582,7 @@ def youtube_search(query, need_url=True):
     need_url=False kalau pemanggil cuma butuh vid/judul/durasi (misal
     download MP3) — supaya pencarian tidak gagal cuma gara-gara semua
     link audio lagi tidak bisa diverifikasi."""
+    query = _clean_search_query(query)
     key = query.lower()
     hit = YT_CACHE.get(key)
     if hit and time.time() - hit.get("at", 0) < 4 * 3600 and hit.get("url"):
