@@ -710,11 +710,16 @@ def youtube_stream_and_queue(query, user):
     try:
         found = youtube_search(query)
         if not found:
-            print(f"❌ YouTube: '{query}' tidak ketemu.")
+            # Link audio tidak ketemu (semua jalur URL gagal, misal
+            # YouTube minta login dari IP server ini) — jangan langsung
+            # nyerah: coba download MP3-nya, jalur itu sering tembus
+            # walau link stream gagal.
+            print(f"⚠️ YouTube: link audio '{query}' tidak ketemu, coba download MP3-nya dulu...")
+            youtube_download_and_queue(query, user)
             return
         vid, title, duration, stream_url = found
-        if duration and duration > 900:
-            print(f"❌ YouTube: '{title}' kepanjangan ({duration//60} mnt, maks 15 mnt).")
+        if duration and duration > 5400:
+            print(f"❌ YouTube: '{title}' kepanjangan ({duration//60} mnt, maks 90 mnt).")
             return
         if stream_url and FFMPEG_EXE:
             # User sengaja play lagi lagu yang pernah dihapus: boleh
@@ -989,8 +994,8 @@ def youtube_download_and_queue(query, user):
             print(f"❌ YouTube: '{query}' tidak ketemu.")
             return
         vid, title, duration, _stream_url = found
-        if duration and duration > 900:
-            print(f"❌ YouTube: '{title}' kepanjangan ({duration//60} mnt, maks 15 mnt).")
+        if duration and duration > 5400:
+            print(f"❌ YouTube: '{title}' kepanjangan ({duration//60} mnt, maks 90 mnt).")
             return
         fname = f"yt-{vid}.mp3"
         path = os.path.join(MUSIC_DIR, fname)
