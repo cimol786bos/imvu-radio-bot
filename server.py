@@ -1372,27 +1372,55 @@ def play_track(t):
 
 def producer_loop():
     while not stop_event.is_set():
-        with state_lock:
-            nxt = song_queue.pop(0) if song_queue else None
-        if nxt is None:
-            nxt = pick_autodj() if radio_on else None
-        if nxt is None:
-            time.sleep(1)
-            continue
-        play_sent = play_track(nxt) or 0
-        with state_lock:
-            history.append(nxt)
-            if len(history) > 20:
-                history.pop(0)
-        if nxt.get("stream_url") and play_sent == 0 and nxt.get("query"):
-            # Link stream-nya ternyata mati (ffmpeg 0 byte) — jangan
-            # diam-diam loncat ke lagu berikut; download MP3-nya lalu
-            # putar, jadi lagu yang diminta tetap bunyi, cuma telat
-            # sedikit (~20-60 detik).
-            print(f"   ⬇️ Stream gagal, download MP3-nya dulu: '{nxt['title']}'")
-            threading.Thread(target=youtube_download_and_queue,
-                             args=(nxt["query"], nxt.get("user") or "Guest"),
-                             daemon=True).start()
+        try:
+            with state_lock:
+                nxt = song_queue.pop(0) if song_queue else None
+            if nxt is None:
+                nxt = pick_autodj() if radio_on else None
+            if nxt is None:
+                time.sleep(1)
+                continue
+            play_sent = play_track(nxt) or 0
+            with state_lock:
+                history.append(nxt)
+                if len(history) > 20:
+                    history.pop(0)
+            if nxt.get("stream_url") and play_sent == 0 and nxt.get("query"):
+                # Link stream-nya ternyata mati (ffmpeg 0 byte) — jangan
+                # diam-diam loncat ke lagu berikut; download MP3-nya lalu
+                # putar, jadi lagu yang diminta tetap bunyi, cuma telat
+                # sedikit (~20-60 detik).
+                print(f"   ⬇️ Stream gagal, download MP3-nya dulu: '{nxt['title']}'")
+                threading.Thread(target=youtube_download_and_queue,
+                                 args=(nxt["query"], nxt.get("user") or "Guest"),
+                                 daemon=True).start()
+        except Exception as e:
+            # Satu lagu/track yang rusak tidak boleh membunuh producer:
+            # dulu satu exception di sini mematikan thread producer
+            # selamanya (radio diam, HTTP tetap jawab, cuma redeploy
+            # manual yang bisa nyalain lagi). Sekarang catat, tunggu
+            # sebentar, lanjut ke lagu berikut.
+            print(f"   ⚠️ Producer kena error ({type(e).__name__}: {e}), lanjut ke lagu berikut...")
+            time.sleep(2)
+
+
+# Thread producer (dipegang di sini supaya supervisor bisa ngecek).
+producer_thread = None
+
+
+def supervise_producer():
+    """Jaga-jaga lapis kedua: kalau thread producer mati (seharusnya
+    tidak mungkin lagi setelah try/except di atas), hidupkan lagi dan
+    catat keras-keras di log supaya ketahuan."""
+    global producer_thread
+    while not stop_event.is_set():
+        time.sleep(30)
+        if producer_thread is not None and not producer_thread.is_alive():
+            if stop_event.is_set():
+                return  # lagi shutdown, jangan nyalakan lagi
+            print("   🚨 Thread producer MATI — nyalakan lagi!")
+            producer_thread = threading.Thread(target=producer_loop, daemon=True)
+            producer_thread.start()
 
 
 # ---- HTTP server ----
@@ -1546,5 +1574,7 @@ if __name__ == "__main__":
     # langsung jalan dan healthcheck Railway tidak timeout.
     threading.Thread(target=ensure_demo_songs, daemon=True).start()
     threading.Thread(target=ensure_pot_provider, daemon=True).start()
-    threading.Thread(target=producer_loop, daemon=True).start()
+    producer_thread = threading.Thread(target=producer_loop, daemon=True)
+    producer_thread.start()
+    threading.Thread(target=supervise_producer, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
