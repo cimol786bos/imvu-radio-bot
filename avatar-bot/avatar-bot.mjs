@@ -74,6 +74,11 @@ function isBotAdmin(user) {
   return BOT_ADMINS.some((a) => a.toLowerCase() === name || a === id);
 }
 
+// Outfit default bot: selalu dipakai setiap bot masuk/stay di room
+// (masuk room rumah pas start, balik lagi habis ke-drop, pindah atau
+// pulang). Bisa diubah lewat env DEFAULT_OUTFIT_NO.
+const DEFAULT_OUTFIT_NO = Number(process.env.DEFAULT_OUTFIT_NO || 1) || 1;
+
 // Room "rumah" bot — tempat dia pulang kalau disuruh !pulang. Default:
 // room pertama di IMVU_ROOM_ID (CIMOL GOBLOG).
 const HOME_ROOM_ID = process.env.HOME_ROOM_ID || (process.env.IMVU_ROOM_ID || '').split(',')[0]?.trim() || '';
@@ -215,12 +220,13 @@ async function wearOutfitNumber(bot, room, n) {
 
 // Jalankan perintah pindah/pulang: balas konfirmasi, pindah bot,
 // umumkan kedatangan kalau room tujuannya room rumah (di room orang
-// lain bot diam saja, cuma nunggu perintah admin). Kalau outfitNo
-// diisi, bot langsung pakai outfit nomor itu begitu sampai di room
-// tujuan (diam-diam, tanpa ngomong di room orang).
-async function handleMove(bot, reply, targetId, outfitNo = null) {
+// lain bot diam saja, cuma nunggu perintah admin). Bot selalu pakai
+// outfit default (no. 1) begitu sampai di room tujuan — diam-diam,
+// tanpa ngomong di room orang.
+async function handleMove(bot, reply, targetId, outfitNo = DEFAULT_OUTFIT_NO) {
   const home = targetId === HOME_ROOM_ID;
   if (bot.rooms.has(targetId) && bot.rooms.size === 1) {
+    await wearOutfitNumber(bot, bot.rooms.get(targetId), outfitNo);
     await reply(home ? 'Gue udah di rumah, bosque 🎵' : 'Gue udah di room itu, bosque 🎵');
     return;
   }
@@ -823,7 +829,10 @@ async function runBotForever() {
       });
 
       bot.on('roomJoin', (room) => console.log(`+ Masuk room: ${room.name} (${room.participants.size} orang di dalam)`));
-      bot.on('roomRejoin', (room) => console.log(`↻ Balik lagi ke room: ${room.name}`));
+      bot.on('roomRejoin', async (room) => {
+        console.log(`↻ Balik lagi ke room: ${room.name}`);
+        await wearOutfitNumber(bot, room, DEFAULT_OUTFIT_NO); // balik pakai outfit default
+      });
       bot.on('roomLeave', (room, reason) => console.log(`- Keluar dari ${room.name}: ${reason} (nyoba balik...)`));
       bot.on('booted', (room, by) => console.log(`! Di-boot dari ${room.name} oleh ${by} (nyoba balik...)`));
       bot.on('denied', (ctx) => {
@@ -837,6 +846,11 @@ async function runBotForever() {
       console.log(`✅ Avatar bot masuk ${joined.length} room: ${joined.map((r) => r.name).join(', ') || '-'}`);
       for (const { target, error } of failed) {
         console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
+      }
+      // Outfit default: setiap masuk room (termasuk room rumah pas
+      // start), bot langsung pakai outfit no. 1.
+      for (const room of joined) {
+        await wearOutfitNumber(bot, room, DEFAULT_OUTFIT_NO);
       }
       // Jalur 2 — sapa orang yang SUDAH ada di room pas bot masuk (mereka
       // tidak memicu participantJoin). Cuma di room rumah; di room orang
