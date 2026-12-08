@@ -43,7 +43,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-MUSIC_DIR = os.path.join(BASE, "music")
+# Library MP3 lokal permanen (Railway Volume): kalau env MUSIC_DIR diset
+# (misal /data/music), semua MP3 tinggal di volume dan selamat dari
+# redeploy — radio tidak perlu YouTube lagi untuk muter lagu library,
+# jadi blokir YouTube tidak bisa bikin radio diam.
+MUSIC_DIR = os.environ.get("MUSIC_DIR") or os.path.join(BASE, "music")
+# library.json juga boleh tinggal di volume (env LIBRARY_FILE), supaya
+# lagu hasil arsip otomatis ikut selamat dari redeploy. Kalau file-nya
+# belum ada di volume, disalin dulu dari library.json repo sebagai bibit.
+LIBRARY_FILE = os.environ.get("LIBRARY_FILE") or os.path.join(BASE, "library.json")
+_REPO_LIBRARY_FILE = os.path.join(BASE, "library.json")
+if LIBRARY_FILE != _REPO_LIBRARY_FILE and not os.path.exists(LIBRARY_FILE):
+    try:
+        os.makedirs(os.path.dirname(LIBRARY_FILE) or ".", exist_ok=True)
+        shutil.copyfile(_REPO_LIBRARY_FILE, LIBRARY_FILE)
+        print(f"   📀 library.json disalin ke volume: {LIBRARY_FILE}")
+    except Exception as e:
+        print(f"   ⚠️ Gagal salin library.json ke volume ({e}), pakai repo.")
+        LIBRARY_FILE = _REPO_LIBRARY_FILE
 STATIC_DIR = os.path.join(BASE, "static")
 
 
@@ -63,19 +80,21 @@ PORT = int(os.environ.get("PORT", CONFIG.get("port", 8000)))
 HOST = CONFIG.get("host", "0.0.0.0")
 BITRATE = int(CONFIG.get("bitrate_kbps", 128))
 
-LIBRARY = load_json(os.path.join(BASE, "library.json"), [])
+LIBRARY = load_json(LIBRARY_FILE, [])
 
 
 def save_library():
     """Simpan LIBRARY ke library.json (dipakai kalau ada lagu baru dari
     URL, supaya tetap ada setelah restart/redeploy)."""
     try:
-        with open(os.path.join(BASE, "library.json"), "w", encoding="utf-8") as f:
+        with open(LIBRARY_FILE, "w", encoding="utf-8") as f:
             json.dump(LIBRARY, f, ensure_ascii=False, indent=2)
     except Exception as e:
         print(f"   ⚠️ Gagal simpan library.json: {e}")
 # Lengkapi library otomatis dari file MP3 yang ada, kalau library.json kosong
-if not LIBRARY:
+# (misal volume baru: MP3 sudah ada tapi daftarnya hilang — bangun lagi
+# dari file yang ada di disk). MUSIC_DIR mungkin belum ada, jadi dijaga.
+if not LIBRARY and os.path.isdir(MUSIC_DIR):
     for fn in sorted(os.listdir(MUSIC_DIR)):
         if fn.lower().endswith(".mp3"):
             LIBRARY.append({"title": os.path.splitext(fn)[0].replace("_", " ").replace("-", " "),
@@ -1411,6 +1430,12 @@ def producer_loop():
                 history.append(nxt)
                 if len(history) > 20:
                     history.pop(0)
+            if play_sent == 0:
+                # Lagu tidak menghasilkan suara sama sekali (file MP3-nya
+                # belum ada / stream mati): jangan putar-putar deck dengan
+                # kecepatan penuh — tunggu sebentar supaya file sempat
+                # ke-download (retry 5 menit di ensure_demo_songs).
+                time.sleep(5)
             if nxt.get("stream_url") and play_sent == 0 and nxt.get("query"):
                 # Link stream-nya ternyata mati (ffmpeg 0 byte) — jangan
                 # diam-diam loncat ke lagu berikut; download MP3-nya lalu
