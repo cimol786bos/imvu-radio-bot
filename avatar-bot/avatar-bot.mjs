@@ -248,8 +248,28 @@ async function handleMove(bot, reply, targetId, outfitNo = DEFAULT_OUTFIT_NO) {
 
 // Pindah bot ke room lain: masuk room baru dulu, kalau berhasil baru
 // keluar dari room lama. Balik BotRoom tujuan.
+// PENTING: data room di-cache client selamanya kalau tidak disetel
+// (cacheMaxAge default Infinity), jadi relasi chat room bisa basi —
+// room sudah ganti chat instance, bot malah join chat lama yang sudah
+// penuh ("Chat '...' is at capacity") padahal room-nya tidak penuh.
+// Makanya room tujuan selalu di-refresh paksa sebelum join, dan kalau
+// tetap kena capacity, refresh + coba sekali lagi.
 async function moveBotToRoom(bot, targetId) {
-  const target = await bot.join(targetId);
+  await bot.client.rooms.fetch(targetId, { force: true }).catch((e) => {
+    console.error(`refresh room ${targetId} gagal:`, e.message);
+  });
+  let target;
+  try {
+    target = await bot.join(targetId);
+  } catch (e) {
+    if (/capacity/i.test(e.message || '')) {
+      console.log(`⚠️ Join ${targetId} kena capacity, refresh room + coba lagi...`);
+      await bot.client.rooms.fetch(targetId, { force: true }).catch(() => {});
+      target = await bot.join(targetId);
+    } else {
+      throw e;
+    }
+  }
   const others = [...bot.rooms.keys()].filter((id) => id !== target.id);
   for (const id of others) {
     try { await bot.leave(id); } catch (e) { console.error(`gagal keluar dari ${id}:`, e.message); }
@@ -713,7 +733,7 @@ async function runBotForever() {
   // sebentar lalu login + masuk room lagi. Ini yang bikin bot stay 24/7.
   for (;;) {
     try {
-      const client = new Client();
+      const client = new Client({ cacheMaxAge: 60_000 });
       await client.login(username, password);
       console.log(`✅ Login berhasil. Radio server: ${RADIO_URL}`);
 
