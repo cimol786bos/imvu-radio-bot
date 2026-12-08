@@ -288,15 +288,30 @@ def find_track(query):
     return None
 
 
+# Antrean Auto DJ yang adil: library dikocok sekali seperti setumpuk kartu,
+# lalu dihabiskan satu-satu sampai habis baru dikocok lagi. Jadi semua lagu
+# kebagian jatah sebelum ada yang boleh ulang — tidak ada lagi lagu yang
+# nongol 4x sementara yang lain 0x dalam 10 lagu terakhir.
+autodj_deck = []
+
+
 def pick_autodj():
+    global autodj_deck
     pool = LIBRARY
     if radio_genre:
         pool = [t for t in LIBRARY if t.get("genre", "").lower() == radio_genre.lower()] or LIBRARY
     if not pool:
         return None
-    # Hindari lagu yang barusan diputar, kalau bisa
-    choices = [t for t in pool if t != now_playing] or pool
-    return random.choice(choices)
+    # Buang kartu yang sudah tidak ada di pool (lagu dihapus / ganti genre)
+    autodj_deck = [t for t in autodj_deck if t in pool]
+    if not autodj_deck:
+        # Kocok ulang: semua lagu di pool masuk tepat sekali, urutan acak
+        autodj_deck = list(pool)
+        random.shuffle(autodj_deck)
+        # Jangan mulai deck baru dengan lagu yang barusan diputar
+        if len(autodj_deck) > 1 and now_playing is not None and autodj_deck[0] == now_playing:
+            autodj_deck[0], autodj_deck[1] = autodj_deck[1], autodj_deck[0]
+    return autodj_deck.pop(0)
 
 
 # ---- YouTube: cari + stream langsung lagu yang tidak ada di library ----
