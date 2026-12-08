@@ -246,30 +246,71 @@ async function handleMove(bot, reply, targetId, outfitNo = DEFAULT_OUTFIT_NO) {
   console.log(`${home ? '🏠 Bot pulang' : '🚪 Bot pindah'} ke room: ${target.name || targetId} (${target.id})`);
 }
 
-// Pindah bot ke room lain: masuk room baru dulu, kalau berhasil baru
-// keluar dari room lama. Balik BotRoom tujuan.
-// PENTING: data room di-cache client selamanya kalau tidak disetel
-// (cacheMaxAge default Infinity), jadi relasi chat room bisa basi —
-// room sudah ganti chat instance, bot malah join chat lama yang sudah
-// penuh ("Chat '...' is at capacity") padahal room-nya tidak penuh.
-// Makanya room tujuan selalu di-refresh paksa sebelum join, dan kalau
-// tetap kena capacity, refresh + coba sekali lagi.
-async function moveBotToRoom(bot, targetId) {
-  await bot.client.rooms.fetch(targetId, { force: true }).catch((e) => {
-    console.error(`refresh room ${targetId} gagal:`, e.message);
-  });
-  let target;
+// Diagnosa chat room: baca daftar peserta chat dari API (bisa dibaca
+// tanpa masuk room) — chat id, kapasitas, siapa saja yang di dalam. Ini
+// yang membedakan "room beneran penuh" dari "chat basi". Tidak pernah throw.
+async function diagnoseRoomChat(bot, roomId, room = null) {
   try {
-    target = await bot.join(targetId);
+    const r = room ?? await bot.client.rooms.fetch(roomId, { force: true });
+    if (!r) return null;
+    const chat = await r.chat();
+    if (!chat) return { roomId, live: true, chatId: null, capacity: 0, count: 0, names: [] };
+    const parts = await chat.participants().page({ offset: 0, limit: 25 });
+    return {
+      roomId,
+      live: false,
+      chatId: chat.realtimeId || chat.id,
+      capacity: chat.capacity || 0,
+      count: parts.length,
+      names: parts.map((p) => p.user?.username || p.userId),
+    };
   } catch (e) {
-    if (/capacity/i.test(e.message || '')) {
-      console.log(`⚠️ Join ${targetId} kena capacity, refresh room + coba lagi...`);
-      await bot.client.rooms.fetch(targetId, { force: true }).catch(() => {});
-      target = await bot.join(targetId);
-    } else {
-      throw e;
+    console.error(`diagnosa chat ${roomId} gagal:`, e.message);
+    return null;
+  }
+}
+
+// Masuk room dengan room yang selalu di-refresh paksa + retry kalau kena
+// capacity. Dipakai SEMUA jalur masuk room (start, watchdog, pindah) —
+// sebelumnya cuma jalur pindah yang refresh, jadi start/watchdog tetap
+// kena chat yang sama berulang-ulang tanpa pernah tahu isinya.
+// Kalau capacity: diagnosa dulu (beneran penuh atau cuma hantu), tunggu
+// makin lama tiap percobaan (peserta hantu hilang sendiri ~4 menit).
+async function joinRoomFresh(bot, targetId, maxTries = 3) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxTries; attempt++) {
+    const room = await bot.client.rooms.fetch(targetId, { force: true }).catch((e) => {
+      console.error(`refresh room ${targetId} gagal:`, e.message);
+      return null;
+    });
+    try {
+      return await bot.join(targetId);
+    } catch (e) {
+      lastError = e;
+      if (!/capacity/i.test(e.message || '')) throw e;
+      const diag = await diagnoseRoomChat(bot, targetId, room);
+      if (diag) {
+        console.log(`🚪 Chat ${diag.chatId} (${diag.count}/${diag.capacity || '?'} orang): ${diag.names.join(', ') || '-'}`);
+      }
+      if (attempt < maxTries) {
+        const waitMs = attempt * 60_000;
+        console.log(`⚠️ Join ${targetId} kena capacity (coba ${attempt}/${maxTries}), coba lagi dalam ${waitMs / 1000} detik...`);
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
     }
   }
+  throw lastError;
+}
+
+// Pindah bot ke room lain: masuk room baru dulu, kalau berhasil baru
+// keluar dari room lama. Balik BotRoom tujuan.
+// PENTING: data room di-cache client (cacheMaxAge 60 detik), jadi relasi
+// chat room bisa basi — room sudah ganti chat instance, bot malah join
+// chat lama yang sudah penuh ("Chat '...' is at capacity") padahal
+// room-nya tidak penuh. Makanya semua jalur masuk room lewat
+// joinRoomFresh: refresh paksa + retry + diagnosa isi chat.
+async function moveBotToRoom(bot, targetId) {
+  const target = await joinRoomFresh(bot, targetId, 3);
   const others = [...bot.rooms.keys()].filter((id) => id !== target.id);
   for (const id of others) {
     try { await bot.leave(id); } catch (e) { console.error(`gagal keluar dari ${id}:`, e.message); }
@@ -915,7 +956,15 @@ async function runBotForever() {
       bot.on('error', (error, source) => console.error(`error${source ? ` di ${source.name}` : ''}:`, error.message));
 
       await bot.start();
-      const { joined, failed } = await bot.joinAll(currentRoomIds);
+      const joined = [];
+      const failed = [];
+      for (const id of [...currentRoomIds]) {
+        try {
+          joined.push(await joinRoomFresh(bot, id, 3));
+        } catch (e) {
+          failed.push({ target: id, error: e });
+        }
+      }
       console.log(`✅ Avatar bot masuk ${joined.length} room: ${joined.map((r) => r.name).join(', ') || '-'}`);
       for (const { target, error } of failed) {
         console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
@@ -954,16 +1003,27 @@ async function runBotForever() {
         const missing = currentRoomIds.filter((id) => !bot.rooms.has(id));
         if (missing.length === 0) { failStreak = 0; return; }
         console.log(`👀 Watchdog: bot nggak ada di ${missing.join(', ')}, masuk lagi...`);
-        bot.joinAll(missing).then(({ failed: f }) => {
-          if (f.length > 0) {
-            failStreak++;
-            console.log(`   watchdog gagal (${failStreak}x berturut-turut)`);
-            if (failStreak >= 3) { clearInterval(watchdog); giveUp(); }
-          } else { failStreak = 0; }
-        }).catch((e) => {
-          failStreak++;
+        (async () => {
+          for (const id of missing) {
+            try {
+              await joinRoomFresh(bot, id, 1);
+              failStreak = 0;
+            } catch (e) {
+              // Room penuh BUKAN koneksi mati: jangan hitung ke arah
+              // giveUp — login ulang tidak bikin room kosong, cukup
+              // tunggu ada yang keluar (tick berikutnya nyoba lagi).
+              // Cuma error non-capacity yang dihitung.
+              if (/capacity/i.test(e.message || '')) {
+                console.log(`   watchdog: room ${id} masih penuh, tunggu slot kosong...`);
+              } else {
+                failStreak++;
+                console.error(`   watchdog gagal (${failStreak}x berturut-turut):`, e.message);
+                if (failStreak >= 3) { clearInterval(watchdog); giveUp(); return; }
+              }
+            }
+          }
+        })().catch((e) => {
           console.error('watchdog join gagal:', e.message);
-          if (failStreak >= 3) { clearInterval(watchdog); giveUp(); }
         });
       }, 60_000);
       watchdog.unref();
