@@ -26,6 +26,7 @@ Lalu buka: http://localhost:8000/
 
 Kebutuhan: python3 + ffmpeg saja. Tidak ada pip install.
 """
+import html
 import json
 import os
 import queue
@@ -540,19 +541,43 @@ def innertube_audio_url(vid, client="ANDROID", version="20.10.38"):
         return ""
 
 
-def youtube_search(query):
+def _url_ok(url):
+    """Cek cepat apakah link audio YouTube benar-benar bisa dibuka dari
+    server ini. Link googlevideo kadang sudah kedaluwarsa / ditolak
+    (403) — dan itu baru ketahuan pas ffmpeg nyoba buka, padahal bot
+    sudah terlanjur bilang 'langsung di-stream'. Balik True kalau
+    server jawab 200/206 buat 1 KB pertama."""
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0", "Range": "bytes=0-1023"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.status in (200, 206)
+    except Exception:
+        return False
+
+
+def youtube_search(query, need_url=True):
     """Cari di YouTube, kembalikan (video_id, judul, durasi_detik,
     url_audio_langsung) hasil pertama, atau None kalau tidak ketemu /
     gagal. Dua jalur pencarian jalan BARENGAN (paralel) dan yang pertama
     ketemu yang dipakai — soalnya IP server cloud kadang diblokir
     YouTube buat jalur web (yt-dlp), sementara jalur API aplikasi
     (Innertube) masih tembus, atau sebaliknya. Hasilnya di-cache 4 jam
-    biar lagu yang sama langsung jalan tanpa cari ulang."""
+    biar lagu yang sama langsung jalan tanpa cari ulang.
+    need_url=False kalau pemanggil cuma butuh vid/judul/durasi (misal
+    download MP3) — supaya pencarian tidak gagal cuma gara-gara semua
+    link audio lagi tidak bisa diverifikasi."""
     key = query.lower()
     hit = YT_CACHE.get(key)
     if hit and time.time() - hit.get("at", 0) < 4 * 3600 and hit.get("url"):
-        print(f"   YouTube cache: '{query}' -> '{hit['title']}'")
-        return hit["vid"], hit["title"], hit["duration"], hit["url"]
+        # Link audio googlevideo bisa kedaluwarsa — cek dulu apakah link
+        # cache masih bisa dibuka. Kalau sudah mati, jangan dipakai:
+        # jatuh ke pencarian baru di bawah supaya dapat link segar.
+        # (Kalau pemanggil tidak butuh link audio, pakai cache apa adanya.)
+        if not need_url or _url_ok(hit["url"]):
+            print(f"   YouTube cache: '{query}' -> '{hit['title']}'")
+            return hit["vid"], hit["title"], hit["duration"], hit["url"]
+        print(f"   YouTube cache: link '{hit['title']}' sudah kedaluwarsa, cari link baru...")
     t0 = time.time()
 
     def _ytdlp_search():
@@ -578,7 +603,10 @@ def youtube_search(query):
     def _url_for(vid):
         """Link audio langsung: coba BANYAK client barengan (paralel), yang
         pertama berhasil dipakai. IP server cloud kadang diblokir YouTube
-        buat client tertentu doang, jadi nyoba satu-satu itu buang waktu."""
+        buat client tertentu doang, jadi nyoba satu-satu itu buang waktu.
+        Setiap kandidat DIVERIFIKASI dulu (bisa dibuka atau tidak) —
+        soalnya ada link yang 'ketemu' tapi ternyata mati pas dibuka
+        ffmpeg, dan itu bikin lagu diam-diam tidak terputar."""
         attempts = [
             ("ytdlp", lambda: youtube_audio_url(vid)),
             ("ytdlp-ios", lambda: youtube_audio_url(vid, "ios")),
@@ -602,10 +630,16 @@ def youtube_search(query):
                    for n, f in attempts]
         for th in threads:
             th.start()
+        tried = set()
         deadline = time.time() + 40
         while time.time() < deadline:
-            if found_url:
-                return next(iter(found_url.values()))
+            for name, u in list(found_url.items()):
+                if name in tried:
+                    continue
+                tried.add(name)
+                if _url_ok(u):
+                    return u
+                print(f"   URL audio {name} ditolak server (nggak bisa dibuka), coba jalur lain")
             time.sleep(0.2)
         print(f"   URL audio: semua {len(attempts)} jalur kosong buat {vid} "
               f"(YouTube minta login dari IP server ini)")
@@ -641,8 +675,10 @@ def youtube_search(query):
     vid, title, duration = found
     print(f"   YouTube cari '{query}' ketemu '{title}' ({time.time()-t0:.1f}s)")
     url = _url_for(vid)
-    if not url:
+    if not url and need_url:
         return None
+    if not url:
+        url = ""
     YT_CACHE[key] = {"vid": vid, "title": title, "duration": duration,
                      "url": url, "at": time.time()}
     _save_yt_cache()
@@ -666,11 +702,16 @@ def youtube_stream_and_queue(query, user):
             return
         if stream_url and FFMPEG_EXE:
             track = {"title": title, "artist": "YouTube", "genre": "youtube",
-                     "stream_url": stream_url, "bitrate_kbps": 128}
+                     "stream_url": stream_url, "bitrate_kbps": 128,
+                     "vid": vid, "query": query, "user": user}
             with state_lock:
                 song_queue.insert(0, track)
             skip_event.set()
             print(f"▶️ YouTube: '{title}' langsung di-stream (request {user})")
+            # Simpan ke library (download di background): biar Auto DJ
+            # ikut muterin lagu ini kalau lagi tidak ada yang request.
+            threading.Thread(target=youtube_archive_to_library,
+                             args=(vid, title, duration), daemon=True).start()
             return
         print(f"⚠️ YouTube: streaming langsung tidak bisa, download dulu: '{title}'")
         youtube_download_and_queue(query, user)
@@ -682,14 +723,35 @@ def youtube_stream_and_queue(query, user):
 
 # ---- Tambah lagu ke library dari URL (dipakai dashboard) ----
 YT_URL_RE = re.compile(r"(?:youtube\.com/(?:watch\?[^#]*v=|embed/|shorts/|v/)|youtu\.be/)([A-Za-z0-9_-]{11})")
+# Link lagu Spotify (open.spotify.com/track/... atau spotify:track:...).
+# Spotify TIDAK ngasih audio langsung, jadi link ini cuma dipakai buat
+# tahu judul + penyanyinya, terus lagunya diambil dari YouTube.
+SPOTIFY_TRACK_RE = re.compile(r"(?:open\.spotify\.com/track/([A-Za-z0-9]{22})|spotify:track:([A-Za-z0-9]{22}))")
 # Status download lagu dari URL: {file: {"status": "downloading"|"done"|"failed", "track": {...}, "error": str|None}}
 URL_ADD_JOBS = {}
+
+
+# Kunci per video supaya dua thread tidak download MP3 yang sama
+# barengan (misal arsip background + fallback download habis stream
+# gagal) — file yang ditulis dua proses bisa rusak.
+_DL_LOCKS = {}
+_DL_LOCKS_GUARD = threading.Lock()
+
+
+def _dl_lock(vid):
+    with _DL_LOCKS_GUARD:
+        return _DL_LOCKS.setdefault(vid, threading.Lock())
 
 
 def download_youtube_mp3(vid):
     """Download audio YouTube jadi music/yt-<vid>.mp3 (pakai yt-dlp +
     ffmpeg, sama seperti !play dari YouTube). Balik path-nya kalau
     berhasil, None kalau gagal. Kalau file sudah ada, langsung dipakai."""
+    with _dl_lock(vid):
+        return _download_youtube_mp3_inner(vid)
+
+
+def _download_youtube_mp3_inner(vid):
     fname = f"yt-{vid}.mp3"
     path = os.path.join(MUSIC_DIR, fname)
     if os.path.exists(path):
@@ -778,13 +840,68 @@ def youtube_meta_from_url(url):
         return None
 
 
+def spotify_track_query(url):
+    """Judul lagu dari link Spotify. Baca halaman embed Spotify (tanpa
+    login dan tanpa API key) — judul halamannya 'Judul - Artis | Spotify'.
+    Cadangan: oEmbed (cuma judul, tanpa artis). Balik 'Artis - Judul'
+    buat dicari di YouTube, atau None kalau tidak bisa dibaca."""
+    m = SPOTIFY_TRACK_RE.search(url or "")
+    if not m:
+        return None
+    tid = m.group(1) or m.group(2)
+    try:
+        req = urllib.request.Request(
+            f"https://open.spotify.com/embed/track/{tid}",
+            headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            page = r.read().decode("utf-8", "ignore")
+        tm = re.search(r"<title[^>]*>(.+?) - (.+?) \| Spotify</title>", page)
+        if tm:
+            # Judul halaman Spotify bisa mengandung entity HTML (misal &#x27;)
+            return html.unescape(f"{tm.group(2).strip()} - {tm.group(1).strip()}")
+    except Exception as e:
+        print(f"   Spotify embed gagal: {e}")
+    try:
+        api = "https://open.spotify.com/oembed?url=" + urllib.parse.quote(url, safe="")
+        req = urllib.request.Request(api, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        return html.unescape((data.get("title") or "").strip()) or None
+    except Exception as e:
+        print(f"   Spotify oEmbed gagal: {e}")
+        return None
+
+
 def start_url_add(url, genre=None, title_override=None, artist_override=None):
     """Validasi cepat + ambil metadata, lalu download di background thread
     (supaya HTTP tidak nunggu ±1 menit). Balik (ok, payload) buat jawaban
     HTTP langsung. Status download bisa dicek di URL_ADD_JOBS."""
     url = (url or "").strip()
-    if not url.lower().startswith(("http://", "https://")):
+    if not url.lower().startswith(("http://", "https://")) and not url.lower().startswith("spotify:track:"):
         return False, {"error": "URL harus diawali http:// atau https://"}
+    # Link lagu Spotify: baca judulnya dari Spotify, lagunya diambil dari YouTube.
+    if SPOTIFY_TRACK_RE.search(url):
+        query = spotify_track_query(url)
+        if not query:
+            return False, {"error": "Link Spotify tidak bisa dibaca. Coba link lain."}
+        found = youtube_search(query, need_url=False)
+        if not found:
+            return False, {"error": f"'{query}' tidak ketemu di YouTube."}
+        vid, yt_title, duration, _u = found
+        if duration and duration > 900:
+            return False, {"error": f"Lagunya kepanjangan ({duration // 60} mnt, maks 15 mnt)."}
+        fname = f"yt-{vid}.mp3"
+        with state_lock:
+            if any(t.get("file") == fname for t in LIBRARY):
+                return False, {"error": "Lagu ini sudah ada di library."}
+        artist = query.split(" - ")[0] if " - " in query else "YouTube"
+        track = {"title": title_override or yt_title,
+                 "artist": artist_override or artist,
+                 "genre": genre or "spotify",
+                 "file": fname, "url": url, "bitrate_kbps": 128}
+        URL_ADD_JOBS[fname] = {"status": "downloading", "track": track, "error": None}
+        threading.Thread(target=_url_add_worker, args=(fname, "youtube", vid, track), daemon=True).start()
+        return True, {"status": "downloading", "track": track}
     yt = YT_URL_RE.search(url)
     if yt:
         vid = yt.group(1)
@@ -804,9 +921,9 @@ def start_url_add(url, genre=None, title_override=None, artist_override=None):
         URL_ADD_JOBS[fname] = {"status": "downloading", "track": track, "error": None}
         threading.Thread(target=_url_add_worker, args=(fname, "youtube", vid, track), daemon=True).start()
         return True, {"status": "downloading", "track": track}
-    # Link MP3 langsung (bukan YouTube).
+    # Link MP3 langsung (bukan YouTube/Spotify).
     if not url.lower().split("?")[0].endswith(".mp3"):
-        return False, {"error": "Link harus YouTube atau file MP3 langsung (.mp3)."}
+        return False, {"error": "Link harus YouTube, Spotify, atau file MP3 langsung (.mp3)."}
     base = re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.basename(urlparse(url).path) or "lagu.mp3")
     if not base.lower().endswith(".mp3"):
         base += ".mp3"
@@ -848,7 +965,7 @@ def youtube_download_and_queue(query, user):
     masukkan ke library + antrean. Dipanggil dari !play / !yt.
     (Dipakai sebagai fallback kalau streaming langsung tidak bisa.)"""
     try:
-        found = youtube_search(query)
+        found = youtube_search(query, need_url=False)
         if not found:
             print(f"❌ YouTube: '{query}' tidak ketemu.")
             return
@@ -863,17 +980,56 @@ def youtube_download_and_queue(query, user):
             download_youtube_mp3(vid)
             print(f"✅ YouTube: '{title}' selesai download.")
         track = {"title": title, "artist": "YouTube", "genre": "youtube",
-                 "file": fname, "bitrate_kbps": 128}
+                 "file": fname, "bitrate_kbps": 128,
+                 "url": f"https://www.youtube.com/watch?v={vid}"}
         with state_lock:
-            if not any(t.get("file") == fname for t in LIBRARY):
+            added = not any(t.get("file") == fname for t in LIBRARY)
+            if added:
                 LIBRARY.append(track)
             song_queue.insert(0, track)
+        if added:
+            save_library()
         skip_event.set()
         print(f"▶️ YouTube: '{title}' langsung diputar (request {user})")
     except Exception as e:
         print(f"❌ YouTube gagal '{query}': {e}")
     finally:
         YT_PENDING.pop(query.lower(), None)
+
+
+def youtube_archive_to_library(vid, title, duration=0):
+    """Simpan lagu YouTube yang baru diputar ke library (download MP3
+    dulu kalau belum ada), supaya Auto DJ ikut muterin lagu itu saat
+    tidak ada yang request — cara kerja radio playlist seperti
+    moel.kidvu.web.id: semua yang pernah dicari/diputar jadi koleksi
+    permanen. Jalan di background thread, tidak mengganggu lagu yang
+    sedang diputar. Lagu di atas 15 menit tidak disimpan."""
+    try:
+        dur = duration or 0
+        if not dur:
+            meta = innertube_meta(vid)
+            dur = (meta or {}).get("duration") or 0
+        if not dur or dur > 900:
+            print(f"   💾 Skip arsip '{title}': durasi {dur or 'tidak diketahui'} (maks 15 mnt).")
+            return
+        fname = f"yt-{vid}.mp3"
+        with state_lock:
+            if any(t.get("file") == fname for t in LIBRARY):
+                return  # sudah ada di library
+        path = os.path.join(MUSIC_DIR, fname)
+        if not os.path.exists(path):
+            print(f"   💾 Arsip ke library: download '{title}' ...")
+            download_youtube_mp3(vid)
+        track = {"title": title, "artist": "YouTube", "genre": "youtube",
+                 "file": fname, "bitrate_kbps": 128,
+                 "url": f"https://www.youtube.com/watch?v={vid}"}
+        with state_lock:
+            if not any(t.get("file") == fname for t in LIBRARY):
+                LIBRARY.append(track)
+        save_library()
+        print(f"   💾 '{title}' masuk library ({len(LIBRARY)} lagu) — Auto DJ ikut muterin.")
+    except Exception as e:
+        print(f"   💾 Arsip '{title}' gagal: {e}")
 
 
 def play_now(track, user):
@@ -887,7 +1043,13 @@ def play_now(track, user):
 
 def queue_from_youtube(query, user):
     """Mulai pencarian YouTube di background. Kembalikan balasan langsung
-    buat si peminta."""
+    buat si peminta. Kalau yang diketik link lagu Spotify, judulnya dibaca
+    dulu dari Spotify, terus dicari di YouTube."""
+    if SPOTIFY_TRACK_RE.search(query or ""):
+        resolved = spotify_track_query(query.strip())
+        if not resolved:
+            return "❌ Link Spotify tidak bisa dibaca. Coba link lain."
+        query = resolved
     key = query.lower()
     if key in YT_PENDING:
         return f"🔍 '{query}' lagi dicari di YouTube, tunggu sebentar ya..."
@@ -1033,13 +1195,14 @@ def play_track(t):
         if is_stream:
             # Tanpa ffmpeg, stream YouTube tidak bisa diubah jadi MP3.
             print(f"   ⚠️ Tidak ada ffmpeg, stream YouTube '{t['title']}' tidak bisa diputar.")
-            return
+            return 0
         # ffmpeg tidak ada di server (misal Railway tanpa aptPkgs):
         # stream file MP3 mentah, dipacing real-time sesuai bitrate.
         print(f"   ffmpeg tidak ditemukan, streaming mentah: {t['file']}")
         chunk_bytes = 8192
         track_kbps = int(t.get("bitrate_kbps") or BITRATE)
         pace = (chunk_bytes * 8) / max(track_kbps * 1000, 1)
+        sent = 0
         with open(src, "rb") as f:
             while not skip_event.is_set():
                 start = time.time()
@@ -1047,17 +1210,19 @@ def play_track(t):
                 if not chunk:
                     break
                 broadcast(chunk)
+                sent += len(chunk)
                 time.sleep(max(0, pace - (time.time() - start)))
-        return
+        return sent
+    sent = 0
     try:
         proc = subprocess.Popen(
             [FFMPEG_EXE, "-v", "error", "-re", "-i", src, "-vn",
              "-c:a", "libmp3lame", "-b:a", f"{BITRATE}k", "-f", "mp3", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except (FileNotFoundError, OSError):
         if is_stream:
             print(f"   ⚠️ ffmpeg gagal jalan, stream YouTube '{t['title']}' tidak bisa diputar.")
-            return
+            return 0
         # ffmpeg tidak ada di server (misal Railway tanpa aptPkgs):
         # stream file MP3 mentah, dipacing real-time sesuai bitrate.
         print(f"   ffmpeg tidak ditemukan, streaming mentah: {t['file']}")
@@ -1071,8 +1236,9 @@ def play_track(t):
                 if not chunk:
                     break
                 broadcast(chunk)
+                sent += len(chunk)
                 time.sleep(max(0, pace - (time.time() - start)))
-        return
+        return sent
     try:
         while True:
             if skip_event.is_set():
@@ -1081,6 +1247,7 @@ def play_track(t):
             if not chunk:
                 break
             broadcast(chunk)
+            sent += len(chunk)
     finally:
         try:
             proc.terminate()
@@ -1093,6 +1260,18 @@ def play_track(t):
                 proc.kill()
             except Exception:
                 pass
+        if is_stream and sent == 0:
+            # ffmpeg tidak keluarin 1 byte pun: link audionya mati
+            # (kedaluwarsa / 403). Dulu ini diam saja — radio langsung
+            # loncat ke lagu berikut tanpa pesan apa-apa. Sekarang
+            # dicatat jelas, dan producer_loop akan download MP3-nya.
+            try:
+                err = (proc.stderr.read() or b"").decode(errors="ignore").strip().splitlines()
+            except Exception:
+                err = []
+            print(f"   ❌ Stream YouTube '{t['title']}' gagal dibuka ffmpeg (0 byte): "
+                  + (" | ".join(err[-2:]) if err else "tanpa pesan error"))
+    return sent
 
 
 def producer_loop():
@@ -1104,11 +1283,20 @@ def producer_loop():
         if nxt is None:
             time.sleep(1)
             continue
-        play_track(nxt)
+        play_sent = play_track(nxt) or 0
         with state_lock:
             history.append(nxt)
             if len(history) > 20:
                 history.pop(0)
+        if nxt.get("stream_url") and play_sent == 0 and nxt.get("query"):
+            # Link stream-nya ternyata mati (ffmpeg 0 byte) — jangan
+            # diam-diam loncat ke lagu berikut; download MP3-nya lalu
+            # putar, jadi lagu yang diminta tetap bunyi, cuma telat
+            # sedikit (~20-60 detik).
+            print(f"   ⬇️ Stream gagal, download MP3-nya dulu: '{nxt['title']}'")
+            threading.Thread(target=youtube_download_and_queue,
+                             args=(nxt["query"], nxt.get("user") or "Guest"),
+                             daemon=True).start()
 
 
 # ---- HTTP server ----
