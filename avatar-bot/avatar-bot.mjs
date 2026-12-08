@@ -296,13 +296,22 @@ async function listOutfits(client) {
 // Cache per product_id 5 menit, karena aset sama untuk semua instance.
 const seatCountCache = new Map();
 
+// Balik 0 kalau asetnya tidak bisa dibaca atau tidak punya stance — furnitur
+// itu dilewati, JANGAN ditebak (tebakan kursi di furnitur yang bukan kursi
+// bikin perintah duduk diabaikan IMVU dan bot tetap berdiri).
 async function seatCountForFurniture(furni) {
   const pid = furni.product_id ?? furni.productId;
   const cached = pid != null ? seatCountCache.get(String(pid)) : null;
   if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.count;
+  const furniId = furni.instance_id ?? furni.instanceId;
+  const assetUrl = furni.asset_url ?? furni.assetUrl;
+  if (!assetUrl) {
+    console.log(`🪑 Furnitur ${furniId} tidak punya asset_url, dilewati.`);
+    return 0;
+  }
   let count = 0;
   try {
-    const res = await fetch(furni.asset_url, { signal: AbortSignal.timeout(10000) });
+    const res = await fetch(assetUrl, { signal: AbortSignal.timeout(10000) });
     const asset = await res.json();
     for (const obj of asset?.objects ?? []) {
       for (const a of Object.values(obj?.actions ?? {})) {
@@ -310,25 +319,26 @@ async function seatCountForFurniture(furni) {
       }
     }
   } catch (e) {
-    console.log(`🪑 Aset furnitur ${furni.instance_id} tidak bisa dibaca (${e.message}), pakai tebakan 4 kursi.`);
+    console.log(`🪑 Aset furnitur ${furniId} tidak bisa dibaca (${e.message}), dilewati.`);
+    return 0;
   }
-  if (!count) count = 4; // fallback: coba kursi 1-4
   if (pid != null) seatCountCache.set(String(pid), { count, at: Date.now() });
   return count;
 }
 
-// Cari kursi kosong di room: daftar furnitur diambil dari relasi furniture
-// di scene room, jumlah kursi tiap furnitur dihitung dari stances di file
-// asetnya, lalu buang kursi yang sudah diduduki orang lain.
-// Balik { furniId, seatNumber } atau null kalau tidak ketemu.
-async function findFreeSeat(bot, room) {
+// Cari SEMUA kursi kosong di room (bukan cuma satu): daftar furnitur diambil
+// dari relasi furniture di scene room, jumlah kursi tiap furnitur dihitung
+// dari stances di file asetnya, lalu buang kursi yang sudah diduduki orang
+// lain. Furnitur yang asetnya tidak kebaca / tidak punya stance dilewati.
+// Balik array [{ furniId, seatNumber }] (bisa kosong kalau tidak ketemu).
+async function findFreeSeats(bot, room) {
   const sceneUrl = room.room?.relations?.scene;
-  if (!sceneUrl) return null;
+  if (!sceneUrl) return [];
   const scene = await bot.client.rest.resource(sceneUrl);
   const furnitureUrl = scene?.relations?.furniture;
   if (!furnitureUrl) {
     console.log('🪑 Scene tidak punya relasi furniture.');
-    return null;
+    return [];
   }
   const col = await bot.client.rest.collection(furnitureUrl);
   const items = (col.items || []).map((it) => it.data).filter(Boolean);
@@ -338,16 +348,34 @@ async function findFreeSeat(bot, room) {
       .filter((p) => p.seatFurniId && p.seatNumber)
       .map((p) => `${p.seatFurniId}:${p.seatNumber}`),
   );
+  const seats = [];
   for (const furni of items) {
     const furniId = furni.instance_id ?? furni.instanceId;
     if (furniId == null) continue;
     const count = await seatCountForFurniture(furni);
-    console.log(`🪑 Furnitur ${furniId} (${furni.product_id}): ${count} kursi.`);
+    if (count <= 0) continue; // bukan kursi / aset tidak kebaca: lewati
+    console.log(`🪑 Furnitur ${furniId} (${furni.product_id ?? furni.productId}): ${count} kursi.`);
     for (let n = 1; n <= count; n++) {
-      if (!occupied.has(`${furniId}:${n}`)) return { furniId: String(furniId), seatNumber: n };
+      if (!occupied.has(`${furniId}:${n}`)) seats.push({ furniId: String(furniId), seatNumber: n });
     }
   }
-  return null;
+  console.log(`🪑 Kursi kosong ketemu: ${seats.length}.`);
+  return seats;
+}
+
+// Tunggu sampai data kursi bot sendiri berubah (atau timeout). Dipakai buat
+// verifikasi duduk/berdiri beneran, bukan cuma "perintah sudah dikirim".
+// BUTUH join: { ignoreOwnMessages: false } di opsi Bot — kalau tidak, gema
+// SeatAssignment bot sendiri diabaikan dan seatNumber-nya tidak pernah berubah.
+async function waitForSeat(bot, room, wantSeated, timeoutMs = 5000) {
+  const botCid = bot.client.account.id;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const me = room.participant(botCid);
+    if (me && (me.seatNumber > 0) === wantSeated) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 500));
+  }
 }
 
 // Aksi kendali avatar — dipakai perintah !... dan perintah natural
@@ -356,13 +384,23 @@ async function findFreeSeat(bot, room) {
 async function doSit(bot, room, reply) {
   try {
     const botCid = bot.client.account.id;
-    const seat = await findFreeSeat(bot, room);
-    if (!seat) { await reply('Maaf bosque, gue nggak nemu kursi kosong di room ini.'); return; }
-    await room.session.send(`*msg SeatAssignment 0 ${botCid} ${seat.seatNumber} ${seat.furniId}`);
-    await new Promise((r) => setTimeout(r, 2000));
-    const me = room.participant(botCid);
-    if (me && me.seatNumber > 0) await reply('Siap bosque, gue udah duduk 🎵');
-    else await reply('Hmm, gue udah coba duduk tapi kayaknya nggak berhasil — nanti gue cek lagi ya.');
+    const seats = await findFreeSeats(bot, room);
+    if (seats.length === 0) { await reply('Maaf bosque, gue nggak nemu kursi kosong di room ini.'); return; }
+    // Coba kursi satu-satu sampai ada yang benar-benar keduduk: kirim
+    // SeatAssignment, tunggu sampai data kursi bot sendiri berubah. Satu
+    // kursi gagal (diduduki orang / bukan kursi beneran) bukan alasan
+    // berhenti — masih ada kursi lain di room.
+    for (const seat of seats.slice(0, 8)) {
+      console.log(`🪑 Coba duduk: kursi ${seat.seatNumber} di furnitur ${seat.furniId} ...`);
+      await room.session.send(`*msg SeatAssignment 0 ${botCid} ${seat.seatNumber} ${seat.furniId}`);
+      if (await waitForSeat(bot, room, true, 5000)) {
+        console.log(`🪑 Duduk berhasil: kursi ${seat.seatNumber} di furnitur ${seat.furniId}.`);
+        await reply('Siap bosque, gue udah duduk 🎵');
+        return;
+      }
+      console.log(`🪑 Kursi ${seat.seatNumber} di furnitur ${seat.furniId} tidak berhasil, coba kursi lain.`);
+    }
+    await reply('Hmm, gue udah coba beberapa kursi tapi nggak ada yang berhasil — kayaknya kursi di room ini nggak bisa diduduki dari bot. Nanti gue cek lagi ya.');
   } catch (e) {
     console.error('duduk gagal:', e.message);
     await reply('⚠️ Perintah duduk gagal, coba lagi sebentar ya.');
@@ -373,7 +411,8 @@ async function doStand(bot, room, reply) {
   try {
     const botCid = bot.client.account.id;
     await room.session.send(`*msg SeatAssignment 0 ${botCid} 0 0`);
-    await reply('Siap bosque, gue udah berdiri 🎵');
+    if (await waitForSeat(bot, room, false, 5000)) await reply('Siap bosque, gue udah berdiri 🎵');
+    else await reply('Siap bosque, perintah berdirinya udah gue kirim 🎵');
   } catch (e) {
     console.error('berdiri gagal:', e.message);
     await reply('⚠️ Perintah berdiri gagal, coba lagi sebentar ya.');
@@ -752,6 +791,11 @@ async function runBotForever() {
         // Kirim lebih cepat: 5 pesan / 5 detik per room (default 3/5 detik).
         // Balasan masih antre di limiter ini, jadi naikkan secukupnya saja.
         rateLimit: { messages: 5, perMs: 5_000 },
+        // Terima gema pesan sendiri supaya data kursi/outfit bot sendiri
+        // ke-update dari broadcast (doSit ngecek seatNumber sendiri buat
+        // verifikasi). Aman: handler chat sudah mengabaikan pesan dari
+        // username bot sendiri, jadi bot tidak akan membalas dirinya.
+        join: { ignoreOwnMessages: false },
         // Rejoin otomatis kalau server IMVU nge-drop bot, termasuk kalau
         // ke-boot dari room. Delays = jeda antar percobaan rejoin.
         rejoin: { afterBoot: true, delays: [5_000, 15_000, 30_000, 60_000] },
