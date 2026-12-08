@@ -733,7 +733,10 @@ async function runBotForever() {
   // sebentar lalu login + masuk room lagi. Ini yang bikin bot stay 24/7.
   for (;;) {
     try {
-      const client = new Client({ cacheMaxAge: 60_000 });
+      // Client(rest, options): argumen pertama itu REST, kedua baru
+      // options — jangan `new Client({ cacheMaxAge })`, nanti objek
+      // options dikira REST dan login rusak ("rest.login is not a function").
+      const client = new Client(undefined, { cacheMaxAge: 60_000 });
       await client.login(username, password);
       console.log(`✅ Login berhasil. Radio server: ${RADIO_URL}`);
 
