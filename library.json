@@ -1,53 +1,5 @@
 [
   {
-    "artist": "Om Adella",
-    "bitrate_kbps": 56,
-    "file": "Lagi Syantik.mp3",
-    "genre": "dangdut koplo",
-    "title": "Lagi Syantik",
-    "url": "https://archive.org/download/sanjunganjiwa_202002dangdutomadella/Lagi%20Syantik.mp3"
-  },
-  {
-    "artist": "Om Adella",
-    "bitrate_kbps": 56,
-    "file": "Payung Hitam.mp3",
-    "genre": "dangdut koplo",
-    "title": "Payung Hitam",
-    "url": "https://archive.org/download/sanjunganjiwa_202002dangdutomadella/Payung%20Hitam.mp3"
-  },
-  {
-    "artist": "Om Adella",
-    "bitrate_kbps": 56,
-    "file": "Sanjungan Jiwa.mp3",
-    "genre": "dangdut koplo",
-    "title": "Sanjungan Jiwa",
-    "url": "https://archive.org/download/sanjunganjiwa_202002dangdutomadella/Sanjungan%20Jiwa.mp3"
-  },
-  {
-    "artist": "Erni Chania",
-    "bitrate_kbps": 56,
-    "file": "Lelaki Cadangan (Versi Koplo).mp3",
-    "genre": "dangdut koplo",
-    "title": "Lelaki Cadangan (Versi Koplo)",
-    "url": "https://archive.org/download/dangdut-koplo-top-giler/Erni%20Chania%20-%20Lelaki%20Cadangan%20%28Versi%20Koplo%29.mp3"
-  },
-  {
-    "artist": "Lilis",
-    "bitrate_kbps": 56,
-    "file": "Kucing Garong (Versi Koplo).mp3",
-    "genre": "dangdut koplo",
-    "title": "Kucing Garong (Versi Koplo)",
-    "url": "https://archive.org/download/dangdut-koplo-top-giler/Lilis%20-%20Kucing%20Garong%20%28Versi%20Koplo%29.mp3"
-  },
-  {
-    "title": "Via Vallen - Sayang (Official Music Video)",
-    "artist": "ascadamusik",
-    "genre": "dangdut koplo",
-    "file": "yt-UtjFu8c_goE.mp3",
-    "url": "https://www.youtube.com/watch?v=UtjFu8c_goE",
-    "bitrate_kbps": 128
-  },
-  {
     "title": "BLACK HOLE STADIUM BREAKBEAT",
     "artist": "YouTube",
     "genre": "youtube",
@@ -62,5 +14,13 @@
     "file": "yt-9jjRazRtUOU.mp3",
     "bitrate_kbps": 128,
     "url": "https://www.youtube.com/watch?v=9jjRazRtUOU"
+  },
+  {
+    "title": "Full Album Lagu Akustik Romi Jahat",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-fEDg-iX-vQ8.mp3",
+    "bitrate_kbps": 128,
+    "url": "https://www.youtube.com/watch?v=fEDg-iX-vQ8"
   }
 ]
