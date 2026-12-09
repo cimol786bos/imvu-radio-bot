@@ -1470,10 +1470,17 @@ def play_track(t):
         return sent
     sent = 0
     try:
-        proc = subprocess.Popen(
-            [FFMPEG_EXE, "-v", "error", "-re", "-i", src, "-vn",
-             "-c:a", "libmp3lame", "-b:a", f"{BITRATE}k", "-f", "mp3", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # Link googlevideo dari Innertube ditolak ffmpeg (403) kalau
+        # request-nya pakai User-Agent bawaan ffmpeg (Lavf/...) — padahal
+        # link yang sama bisa dibuka urllib dengan User-Agent browser
+        # (itu yang dicek _url_ok). Jadi buat stream YouTube, samakan
+        # User-Agent-nya dengan browser.
+        cmd = [FFMPEG_EXE, "-v", "error", "-re"]
+        if is_stream:
+            cmd += ["-user_agent", "Mozilla/5.0"]
+        cmd += ["-i", src, "-vn",
+                "-c:a", "libmp3lame", "-b:a", f"{BITRATE}k", "-f", "mp3", "-"]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except (FileNotFoundError, OSError):
         if is_stream:
             print(f"   ⚠️ ffmpeg gagal jalan, stream YouTube '{t['title']}' tidak bisa diputar.")
