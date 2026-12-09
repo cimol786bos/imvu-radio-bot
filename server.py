@@ -234,6 +234,96 @@ def ensure_pot_provider():
         print(f"   ⚠️ PO-token provider gagal disiapkan: {e}")
 
 
+def _mp3_looks_complete(path, vid=None):
+    """Cek MP3 hasil konversi yt-dlp tidak terpotong. Patokan utama adalah
+    durasi video sumber (Innertube) dibanding ukuran file dengan bitrate
+    aslinya — file hasil konversi yang gagal ukurannya jauh lebih kecil
+    dari yang seharusnya. Kalau durasi video tidak bisa didapat, pakai
+    durasi dari header file. Ditambah decode 5 detik terakhir (file
+    terpotong gagal di ujung). Kalau tidak ada yang bisa dicek, anggap
+    lengkap (jangan hapus)."""
+    if not FFMPEG_EXE:
+        return True
+    try:
+        r = subprocess.run([FFMPEG_EXE, "-i", path],
+                           capture_output=True, text=True, timeout=15)
+        err = r.stderr or ""
+        bm = re.search(r"bitrate: (\d+) kb/s", err)
+        if not bm:
+            return False
+        kbps = int(bm.group(1))
+        if kbps <= 0:
+            return False
+        dur = None
+        if vid:
+            try:
+                meta = innertube_meta(vid)
+                if meta and meta.get("duration"):
+                    dur = float(meta["duration"])
+            except Exception:
+                dur = None
+        if dur is None:
+            m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err)
+            if not m:
+                return False
+            dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        if dur <= 0:
+            return False
+        expected = dur * kbps * 1000 / 8
+        if os.path.getsize(path) < 0.80 * expected:
+            return False
+        r2 = subprocess.run([FFMPEG_EXE, "-v", "error", "-sseof", "-5",
+                             "-i", path, "-f", "null", "-"],
+                            capture_output=True, text=True, timeout=30)
+        if r2.returncode != 0 or (r2.stderr or "").strip():
+            return False
+        return True
+    except Exception:
+        return True
+
+
+def _scan_missing_songs(validate=False):
+    """Cari lagu library yang file MP3-nya belum ada (atau rusak).
+    Kalau validate=True (sekali saat boot), tiap MP3 yang ada dicek
+    kelengkapannya: konversi yt-dlp yang gagal menyisakan MP3 sebagian
+    (>1KB tapi isinya terpotong) — tanpa cek ini, file dianggap sudah
+    ada dan retry 5 menit tidak pernah mengunduh ulang. File yang baru
+    saja ditulis (<120 detik, download/arsip sedang jalan di thread
+    lain) tidak diutak-atik."""
+    missing = []
+    for t in LIBRARY:
+        fn = t.get("file") or ""
+        if not fn.lower().endswith(".mp3"):
+            continue
+        path = os.path.join(MUSIC_DIR, fn)
+        if os.path.exists(path):
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            ok = size > 1024
+            if ok and validate:
+                vid = None
+                url = t.get("url") or ""
+                vm = YT_URL_RE.search(url)
+                if vm:
+                    vid = vm.group(1)
+                ok = _mp3_looks_complete(path, vid)
+            if ok:
+                continue
+            # File 0 byte / rusak / tidak lengkap — hapus supaya diunduh
+            # ulang, kecuali filenya baru saja ditulis.
+            try:
+                if time.time() - os.path.getmtime(path) < 120:
+                    continue
+                os.remove(path)
+                print(f"   🗑️ Hapus MP3 rusak/tidak lengkap: {fn}")
+            except OSError:
+                pass
+        missing.append((t, fn, path))
+    return missing
+
+
 def ensure_demo_songs():
     """Download lagu kalau file MP3-nya belum ada (misal pas deploy
     dari GitHub, karena file biner MP3 tidak ikut ter-upload).
@@ -245,25 +335,11 @@ def ensure_demo_songs():
     ada yang redeploy manual. Sekarang container yang boot di tengah
     blokir akan sembuh sendiri begitu blokirnya lepas, tanpa redeploy
     dan tanpa cookies baru."""
+    validated = False
     while not stop_event.is_set():
-        missing = []
-        for t in LIBRARY:
-            fn = t.get("file") or ""
-            if not fn.lower().endswith(".mp3"):
-                continue
-            path = os.path.join(MUSIC_DIR, fn)
-            # File 0 byte / rusak (sisa download gagal) dianggap belum ada
-            if os.path.exists(path):
-                try:
-                    if os.path.getsize(path) > 1024:
-                        continue
-                except OSError:
-                    pass
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
-            missing.append((t, fn, path))
+        # Validasi kelengkapan MP3 sekali saat boot (lihat _scan_missing_songs).
+        missing = _scan_missing_songs(validate=not validated)
+        validated = True
         # Bersihkan sisa download gagal (file sumber yt-dlp yang tidak
         # jadi MP3, file .part, dsb.) — ini bukan lagu library, cuma
         # makan tempat di volume. Penting: volume cuma 500 MB, jadi
@@ -870,9 +946,21 @@ def _download_youtube_mp3_inner(vid):
     try:
         subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300)
     except subprocess.CalledProcessError as e:
-        err = [l.strip() for l in (e.stderr or "").splitlines()
-               if "ERROR" in l or "Sign in" in l][:2]
-        raise RuntimeError("yt-dlp gagal: " + (" | ".join(err)[:200] if err else f"exit {e.returncode}"))
+        # Hapus MP3 sebagian supaya retry 5 menit tidak mengira file sudah
+        # ada (dulu file sebagian ini bikin lagu tidak pernah diunduh ulang).
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+        lines = [l.strip() for l in (e.stderr or "").splitlines() if l.strip()]
+        err = [l for l in lines if "ERROR" in l or "Sign in" in l][:2]
+        # Sertakan 2 baris terakhir stderr ffmpeg — di situlah alasan
+        # sebenarnya (misal "No space left on device") berada.
+        for l in lines[-2:]:
+            if l not in err:
+                err.append(l)
+        raise RuntimeError("yt-dlp gagal: " + (" | ".join(err)[:300] if err else f"exit {e.returncode}"))
     return path if os.path.exists(path) else None
 
 

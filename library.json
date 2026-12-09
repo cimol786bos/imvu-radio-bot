@@ -1,74 +1,82 @@
 [
- {
-  "title": "BLACK HOLE STADIUM BREAKBEAT",
-  "artist": "YouTube",
-  "genre": "youtube",
-  "file": "yt-YKYc059wYfc.mp3",
-  "url": "https://www.youtube.com/watch?v=YKYc059wYfc",
-  "bitrate_kbps": 128
- },
- {
-  "title": "ST12 - Putri Iklan | Official Music Video",
-  "artist": "YouTube",
-  "genre": "youtube",
-  "file": "yt-9jjRazRtUOU.mp3",
-  "bitrate_kbps": 128,
-  "url": "https://www.youtube.com/watch?v=9jjRazRtUOU"
- },
- {
-  "title": "Full Album Lagu Akustik Romi Jahat",
-  "artist": "YouTube",
-  "genre": "youtube",
-  "file": "yt-fEDg-iX-vQ8.mp3",
-  "bitrate_kbps": 128,
-  "url": "https://www.youtube.com/watch?v=fEDg-iX-vQ8"
- },
- {
-  "title": "Iwan Fals Full Album | Ujung Aspal Pondok Gede",
-  "artist": "Sun Collection",
-  "genre": "youtube",
-  "file": "yt-IxCfL89D374.mp3",
-  "url": "https://www.youtube.com/watch?v=IxCfL89D374",
-  "bitrate_kbps": 128
- },
- {
-  "title": "STADIUM BREAKBEAT 2026🎵THE FATE OF OPHELIA X BLACK HOLE X AFTERSHOCK🎵MIX TAPE 2026🔥",
-  "artist": "YouTube",
-  "genre": "youtube",
-  "file": "yt-jmWPFK4atkM.mp3",
-  "bitrate_kbps": 128,
-  "url": "https://www.youtube.com/watch?v=jmWPFK4atkM"
- },
- {
-  "title": "Kotak full album tanpa iklan - lagu kotak [terbaru 2021] tanpa iklan - kotak band full album tanpa",
-  "artist": "YouTube",
-  "genre": "youtube",
-  "file": "yt-Ve_laqnnD24.mp3",
-  "bitrate_kbps": 128,
-  "url": "https://www.youtube.com/watch?v=Ve_laqnnD24"
- },
- {
-  "title": "FULL ALBUM SANTRI NJOSO, sholawat nabi, sholawat penyejuk hati!!!",
-  "artist": "YouTube",
-  "genre": "youtube",
-  "file": "yt-qi0kwRkIvuI.mp3",
-  "bitrate_kbps": 128,
-  "url": "https://www.youtube.com/watch?v=qi0kwRkIvuI"
- },
- {
-  "title": "Ade Astrid & Gerengseng Team Full Album Bajidor Paling Hits (Vol. 1) - Jayanti, Tumarima, Beurat",
-  "artist": "YouTube",
-  "genre": "youtube",
-  "file": "yt-nM4xJeXUcmI.mp3",
-  "bitrate_kbps": 128,
-  "url": "https://www.youtube.com/watch?v=nM4xJeXUcmI"
- },
- {
-  "title": "Full Album Pas Band Top Terpopuler Sepanjang Masa",
-  "artist": "YouTube",
-  "genre": "youtube",
-  "file": "yt-Q3gb87lLjzU.mp3",
-  "bitrate_kbps": 128,
-  "url": "https://www.youtube.com/watch?v=Q3gb87lLjzU"
- }
+  {
+    "title": "BLACK HOLE STADIUM BREAKBEAT",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-YKYc059wYfc.mp3",
+    "url": "https://www.youtube.com/watch?v=YKYc059wYfc",
+    "bitrate_kbps": 128
+  },
+  {
+    "title": "ST12 - Putri Iklan | Official Music Video",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-9jjRazRtUOU.mp3",
+    "bitrate_kbps": 128,
+    "url": "https://www.youtube.com/watch?v=9jjRazRtUOU"
+  },
+  {
+    "title": "Full Album Lagu Akustik Romi Jahat",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-fEDg-iX-vQ8.mp3",
+    "bitrate_kbps": 128,
+    "url": "https://www.youtube.com/watch?v=fEDg-iX-vQ8"
+  },
+  {
+    "title": "Iwan Fals Full Album | Ujung Aspal Pondok Gede",
+    "artist": "Sun Collection",
+    "genre": "youtube",
+    "file": "yt-IxCfL89D374.mp3",
+    "url": "https://www.youtube.com/watch?v=IxCfL89D374",
+    "bitrate_kbps": 128
+  },
+  {
+    "title": "STADIUM BREAKBEAT 2026🎵THE FATE OF OPHELIA X BLACK HOLE X AFTERSHOCK🎵MIX TAPE 2026🔥",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-jmWPFK4atkM.mp3",
+    "bitrate_kbps": 128,
+    "url": "https://www.youtube.com/watch?v=jmWPFK4atkM"
+  },
+  {
+    "title": "Kotak full album tanpa iklan - lagu kotak [terbaru 2021] tanpa iklan - kotak band full album tanpa",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-Ve_laqnnD24.mp3",
+    "bitrate_kbps": 128,
+    "url": "https://www.youtube.com/watch?v=Ve_laqnnD24"
+  },
+  {
+    "title": "FULL ALBUM SANTRI NJOSO, sholawat nabi, sholawat penyejuk hati!!!",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-qi0kwRkIvuI.mp3",
+    "bitrate_kbps": 128,
+    "url": "https://www.youtube.com/watch?v=qi0kwRkIvuI"
+  },
+  {
+    "title": "Ade Astrid & Gerengseng Team Full Album Bajidor Paling Hits (Vol. 1) - Jayanti, Tumarima, Beurat",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-nM4xJeXUcmI.mp3",
+    "bitrate_kbps": 128,
+    "url": "https://www.youtube.com/watch?v=nM4xJeXUcmI"
+  },
+  {
+    "title": "Full Album Pas Band Top Terpopuler Sepanjang Masa",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-Q3gb87lLjzU.mp3",
+    "bitrate_kbps": 128,
+    "url": "https://www.youtube.com/watch?v=Q3gb87lLjzU"
+  },
+  {
+    "title": "REVINA ALVIRA - PAYUNG HITAM (Official Music Video)",
+    "artist": "YouTube",
+    "genre": "youtube",
+    "file": "yt-BRTiYIWQQZU.mp3",
+    "bitrate_kbps": 128,
+    "url": "https://www.youtube.com/watch?v=BRTiYIWQQZU"
+  }
 ]
