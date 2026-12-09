@@ -1281,7 +1281,15 @@ def remove_from_library(file=None, title=None):
 
 def play_now(track, user):
     """Masukkan lagu ke paling depan antrean dan potong lagu yang sedang
-    jalan, supaya langsung diputar. Dipakai !play (bukan !add)."""
+    jalan, supaya langsung diputar. Dipakai !play (bukan !add).
+    Kalau file MP3 library-nya tidak ada di disk (misal terhapus karena
+    rusak, atau belum ke-download karena volume penuh), jangan antrekan
+    lagu mati yang cuma diam — cari di YouTube dan stream langsung."""
+    if track.get("file"):
+        path = os.path.join(MUSIC_DIR, track["file"])
+        if not os.path.exists(path):
+            print(f"   ⚠️ File library '{track['file']}' tidak ada, cari di YouTube: '{track['title']}'")
+            return queue_from_youtube(track.get("title") or "", user)
     with state_lock:
         song_queue.insert(0, track)
     skip_event.set()
