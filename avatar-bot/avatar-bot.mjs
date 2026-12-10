@@ -132,6 +132,27 @@ function parseControlCommand(text) {
   return null;
 }
 
+// Nama outfit polos, tanpa kata "outfit": "santai" / "xtc" / "cilok santai"
+// / "santai dong" -> { type: 'outfit', arg } (arg = kata yang diketik).
+// Cocoknya ke daftar outfit asli dicek di dispatcher (async, cache
+// 5 menit) — di sini cuma dicek bentuknya: satu kata (bukan angka,
+// minimal 2 huruf), boleh diawali "cilok" dan diakhiri "dong/ya/bro/
+// bosque". "cilok" sendiri bukan nama outfit. Balik null kalau bukan
+// bentuk nama outfit polos.
+function parseBareOutfitName(text) {
+  const t = (text || '').trim().replace(/\s+/g, ' ');
+  const m = t.match(/^(?:cilok\s+)?(.+)$/i);
+  if (!m) return null;
+  const rest = m[1].trim();
+  const mm = rest.match(/^(\S+)(?:\s+(dong|ya|bro|bosque))?$/i);
+  if (!mm) return null;
+  const word = mm[1];
+  if (/^\d+$/.test(word)) return null; // angka polos bukan nama outfit
+  if (word.length < 2) return null;
+  if (word.toLowerCase() === 'cilok') return null;
+  return { type: 'outfit', arg: word };
+}
+
 // Perintah tendang pakai bahasa natural, tanpa "!":
 //   "cilok tendang Raka" / "cilok tendang 123456789" / "cilok kick Raka"
 // Balik { type: 'kick', target } atau null kalau bukan perintah tendang.
@@ -529,7 +550,7 @@ function registerControlCommands(bot) {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. PENTING — balas pakai bahasa yang sama dengan yang dipakai orang itu: kalau dia ngomong Bahasa Sunda, jawab pakai Bahasa Sunda; Bahasa Jawa, jawab pakai Bahasa Jawa; Bahasa Indonesia, jawab pakai Bahasa Indonesia; Inggris, jawab pakai Inggris; begitu juga bahasa lain. Jangan paksa jawab pakai Bahasa Indonesia kalau dia ngomong bahasa lain. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit, !admin, !room <id room> atau "cilok gas room <id room>" (pindah ke room lain), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. PENTING — balas pakai bahasa yang sama dengan yang dipakai orang itu: kalau dia ngomong Bahasa Sunda, jawab pakai Bahasa Sunda; Bahasa Jawa, jawab pakai Bahasa Jawa; Bahasa Indonesia, jawab pakai Bahasa Indonesia; Inggris, jawab pakai Inggris; begitu juga bahasa lain. Jangan paksa jawab pakai Bahasa Indonesia kalau dia ngomong bahasa lain. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit (atau ketik langsung nama outfitnya, misal santai / xtc), !admin, !room <id room> atau "cilok gas room <id room>" (pindah ke room lain), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -740,6 +761,31 @@ if (process.argv.includes('--test')) {
     const got = pickOutfit(fakeOutfits, arg);
     console.log(`  "${arg}" -> ${got?.name || null} ${(got?.name || null) === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
   }
+  // Tes nama outfit polos ("santai" / "xtc", tanpa kata "outfit"):
+  // parsing bentuknya + cocokin ke daftar outfit (seperti dispatcher).
+  console.log('\n--- Tes nama outfit polos ---');
+  const fakeOutfits2 = [{ name: 'Santai', pids: ['1'] }, { name: 'XTC Indonesia', pids: ['2'] }, { name: 'Formal', pids: ['3'] }];
+  for (const [input, expect] of [
+    ['santai', 'Santai'],
+    ['Santai', 'Santai'],
+    ['xtc', 'XTC Indonesia'],
+    ['XTC', 'XTC Indonesia'],
+    ['cilok santai', 'Santai'],
+    ['santai dong', 'Santai'],
+    ['xtc dong', 'XTC Indonesia'],
+    ['formal', 'Formal'],
+    ['2', null],
+    ['x', null],
+    ['gue santai ya', null],
+    ['santai banget', null],
+    ['outfit santai', null],
+    ['cilok', null],
+    ['nggak ada', null],
+  ]) {
+    const parsed = parseBareOutfitName(input);
+    const got = parsed ? (pickOutfit(fakeOutfits2, parsed.arg)?.name || null) : null;
+    console.log(`  "${input}" -> ${got} ${got === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
+  }
   process.exit(0);
 }
 
@@ -910,6 +956,19 @@ async function runBotForever() {
             else if (ctrl.type === 'stand') await doStand(bot, message.source, (m) => message.reply(m));
             else if (ctrl.type === 'outfit') await doOutfit(bot, message.source, (m) => message.reply(m), ctrl.arg);
             return;
+          }
+          // Nama outfit polos ("santai" / "xtc", tanpa kata "outfit") —
+          // dicek setelah perintah kendali, cuma buat admin, cuma di room.
+          // Bukan nama outfit: jatuh ke bawah (obrolan/AI) seperti biasa,
+          // jadi kata biasa tidak berubah perilakunya. Bukan admin: tidak
+          // ada perubahan sama sekali (pesan mengalir seperti biasa).
+          const bare = parseBareOutfitName(text);
+          if (bare && message.source?.type === 'room' && isBotAdmin(message.author)) {
+            const outfits = await listOutfits(bot.client).catch(() => []);
+            if (pickOutfit(outfits, bare.arg)) {
+              await doOutfit(bot, message.source, (m) => message.reply(m), bare.arg);
+              return;
+            }
           }
           // Perintah tendang ("cilok tendang <nama/cid>") — cuma admin,
           // cuma di room. Bukan admin: ditolak terang-terangan, soalnya

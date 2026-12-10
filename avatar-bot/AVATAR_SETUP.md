@@ -126,6 +126,8 @@ berdiri           berdiri lagi
 outfit            liat daftar outfit akun bot
 outfit <nama>     ganti ke outfit itu (nama atau nomor dari daftar)
 ganti outfit <nama>
+santai / xtc      ketik langsung nama outfitnya aja, langsung ganti
+                  (nama outfit harus ada di daftar; cuma admin)
 cilok tendang <nama>   tendang orang dari room (nama atau cid)
 cilok tendang <cid>    tendang pakai cid IMVU orang itu
 ```
