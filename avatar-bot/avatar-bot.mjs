@@ -256,21 +256,20 @@ async function setAccountLook(bot, pids) {
     if (!avatarUrl) return false;
     const before = await bot.client.resource(avatarUrl, Avatar, { force: true }).catch(() => null);
     console.log(`👕 Look akun sekarang: ${before?.lookUrl || '-'} (updateTarget: ${JSON.stringify(before?.updateTarget) || '-'})`);
-    let ok = false;
-    for (const method of ['PUT', 'POST']) {
-      try {
-        await bot.client.request(avatarUrl, { method, data: { look_url: want } });
-        console.log(`👕 ${method} ${avatarUrl} -> OK`);
-        ok = true;
-        break;
-      } catch (e) {
-        console.log(`👕 ${method} avatar gagal: ${e.message}`);
-      }
+    // PUT tidak ada buat avatar ("Method PUT does not exist") — yang jalan POST.
+    try {
+      await bot.client.request(avatarUrl, { method: 'POST', data: { look_url: want } });
+      console.log(`👕 POST ${avatarUrl} -> OK`);
+    } catch (e) {
+      console.log(`👕 POST avatar gagal: ${e.message}`);
+      return false;
     }
-    if (!ok) return false;
     const after = await bot.client.resource(avatarUrl, Avatar, { force: true }).catch(() => null);
     console.log(`👕 Look akun sesudah update: ${after?.lookUrl || '-'}`);
-    return (after?.lookUrl || '') === want;
+    // Bandingkan daftar product id-nya, bukan string URL-nya: API balas
+    // look_url pakai koma (look/1,2,3), sedangkan want pakai %2C.
+    const afterIds = decodeURIComponent((after?.lookUrl || '').split('/look/')[1] || '').split(',').filter(Boolean).join(',');
+    return afterIds === pids.join(',');
   } catch (e) {
     console.log(`👕 Update look akun gagal: ${e.message}`);
     return false;
