@@ -1399,10 +1399,12 @@ def handle_command(user, message):
     arg = parts[1].strip() if len(parts) > 1 else ""
 
     if cmd in ("help", "bantuan", "commands", "menu"):
-        return (f"{BOT_NAME} — ketik: !play <judul> • !add <judul> • !skip • "
+        return (f"{BOT_NAME} — ketik: !play <judul> • !add <judul> • !skip • !next • "
                 f"!queue • !np • !library • !radio <genre> • !radio off • !help\n"
                 f"!play langsung memutar lagu (motong lagu yang lagi jalan), "
-                f"!add cuma nambah ke antrean. Kalau lagu nggak ada di library, "
+                f"!add cuma nambah ke antrean. !skip lanjut ke lagu berikutnya "
+                f"(antrean dulu kalau ada), !next loncat ke lagu library "
+                f"berikutnya. Kalau lagu nggak ada di library, "
                 f"!play cari otomatis di YouTube. "
                 f"Contoh: !play Lagi Syantik, !play dangdut koplo, !yt Via Vallen Sayang")
 
@@ -1434,11 +1436,23 @@ def handle_command(user, message):
             return f"✅ Ditambah ke antrean #{pos}: {track_label(t)} — request dari {user}"
         return play_now(t, user)
 
-    if cmd in ("skip", "s", "next"):
+    if cmd in ("skip", "s"):
         if now_playing is None and not song_queue:
             return "Lagi nggak ada lagu yang diputar."
         skip_event.set()
         return f"⏭️ {user} skip lagu. Lanjut ke lagu berikutnya..."
+
+    if cmd == "next":
+        # Loncat ke lagu library berikutnya (Auto DJ): antrean request
+        # dikosongkan dulu supaya yang diputar benar-benar lagu library,
+        # bukan request yang lagi ngantre. Beda sama !skip yang lanjut
+        # ke antrean dulu kalau ada.
+        if now_playing is None and not song_queue:
+            return "Lagi nggak ada lagu yang diputar."
+        with state_lock:
+            song_queue.clear()
+        skip_event.set()
+        return f"⏭️ {user} next lagu. Lanjut ke lagu library berikutnya..."
 
     if cmd == "stop":
         with state_lock:

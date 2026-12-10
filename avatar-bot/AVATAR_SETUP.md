@@ -80,8 +80,9 @@ Semua diteruskan ke radio server, balasannya sama kayak di dashboard:
 !play <judul>   request lagu        !queue   liat antrean
 !add <judul>    sama kayak !play    !np      lagu yang lagi jalan
 !skip           skip lagu           !library liat semua lagu
-!stop           berhenti (moderator)!radio <genre> / !radio off
-!help           semua perintah      !like    suka lagu ini
+!next           next lagu library   !radio <genre> / !radio off
+!stop           berhenti (moderator)!help    semua perintah
+!like           suka lagu ini
 ```
 
 Plus: avatar otomatis nyapa orang yang masuk room, dan bisa diajak

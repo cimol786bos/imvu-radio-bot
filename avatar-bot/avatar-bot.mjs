@@ -61,7 +61,7 @@ async function radioChat(user, message) {
   return data.reply || '';
 }
 
-const MUSIC_COMMANDS = ['play', 'add', 'skip', 'stop', 'queue', 'np', 'library', 'radio', 'help', 'like', 'yt'];
+const MUSIC_COMMANDS = ['play', 'add', 'skip', 'next', 'stop', 'queue', 'np', 'library', 'radio', 'help', 'like', 'yt'];
 
 // ---- Perintah kendali avatar (cuma buat yang diizinin) ----
 // Siapa yang boleh merintah bot: username ATAU cid IMVU, pisah koma.
@@ -921,7 +921,7 @@ function registerControlCommands(bot) {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: santai, panggil semua orang "bos". PENTING — balas pakai bahasa yang sama dengan yang dipakai orang itu: kalau dia ngomong Bahasa Sunda, jawab pakai Bahasa Sunda; Bahasa Jawa, jawab pakai Bahasa Jawa; Bahasa Indonesia, jawab pakai Bahasa Indonesia; Inggris, jawab pakai Inggris; begitu juga bahasa lain. Jangan paksa jawab pakai Bahasa Indonesia kalau dia ngomong bahasa lain. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit (atau ketik langsung nama outfitnya, misal santai / xtc), !admin, !room <id room> atau "cilok masuk room <id room>" (pindah ke room lain), !gas <id room> atau "cilok gas room <id room>" (gas 10 menit ke room lain pakai xtc, lalu pulang sendiri ke CIMOL GOBLOG pakai santai), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: santai, panggil semua orang "bos". PENTING — balas pakai bahasa yang sama dengan yang dipakai orang itu: kalau dia ngomong Bahasa Sunda, jawab pakai Bahasa Sunda; Bahasa Jawa, jawab pakai Bahasa Jawa; Bahasa Indonesia, jawab pakai Bahasa Indonesia; Inggris, jawab pakai Inggris; begitu juga bahasa lain. Jangan paksa jawab pakai Bahasa Indonesia kalau dia ngomong bahasa lain. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !next (loncat ke lagu library berikutnya), !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit (atau ketik langsung nama outfitnya, misal santai / xtc), !admin, !room <id room> atau "cilok masuk room <id room>" (pindah ke room lain), !gas <id room> atau "cilok gas room <id room>" (gas 10 menit ke room lain pakai xtc, lalu pulang sendiri ke CIMOL GOBLOG pakai santai), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -1290,7 +1290,7 @@ async function runBotForever() {
       // Daftarkan tiap perintah musik: teruskan ke radio server, balas jawabannya di room.
       for (const name of MUSIC_COMMANDS) {
         const options = { description: `Perintah musik cilok: ${PREFIX}${name}` };
-        if (name === 'skip') { options.cooldown = 10_000; }
+        if (name === 'skip' || name === 'next') { options.cooldown = 10_000; }
         if (name === 'stop') { options.permission = 'moderator'; }
         bot.command(name, options, async (ctx) => {
           const raw = `${PREFIX}${name}${ctx.argText ? ' ' + ctx.argText : ''}`;
