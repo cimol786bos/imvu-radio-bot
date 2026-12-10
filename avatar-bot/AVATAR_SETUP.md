@@ -136,12 +136,22 @@ Catatan:
 - **Ganti outfit** pakai outfit yang sudah disimpan di akun bot
   (iDenis). Simpan dulu outfit-nya lewat aplikasi IMVU, baru bot bisa
   memakainya. `outfit` menampilkan daftarnya.
+- **Outfit default bot adalah XTC** (dicari berdasarkan nama, bukan
+  nomor — urutan daftar outfit di server bisa berubah). Bot pakai XTC
+  setiap masuk room: pas start, pindah/pulang, dan kalau balik lagi
+  habis ke-drop tanpa ada outfit lain yang dipilih.
 - **Kenapa bot keluar-masuk room pas ganti outfit:** perintah
   `*putOnOutfit` cuma pesan antar-client — user PC langsung lihat
   ganti, tapi user Android/iPhone tidak (HP baca tampilan avatar dari
   server pas join). Makanya bot juga update look akunnya di server,
   lalu keluar-masuk room supaya HP baca tampilan baru. Bot bakal
   kelihatan hilang sebentar lalu balik lagi pakai outfit yang dipilih.
+  Kalau bot lagi duduk pas ganti outfit, dia bakal duduk lagi di kursi
+  yang sama setelah masuk lagi.
+- **Duduk/berdiri di HP:** perintah duduk juga dikirim sebagai pesan
+  antar-client, jadi bot juga update data kursinya di server supaya HP
+  ikut lihat. Kalau di HP tetap tidak kelihatan, cek log Railway —
+  baris `🪑` menunjukkan apakah server menerima kursinya.
 - **Duduk**: bot ambil daftar furnitur room dari relasi furniture di
   scene room, hitung kursinya dari stance di file aset tiap furnitur,
   lalu duduk di kursi kosong pertama. Kalau di room lo tidak ada kursi

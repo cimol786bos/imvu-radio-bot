@@ -76,8 +76,13 @@ function isBotAdmin(user) {
 
 // Outfit default bot: selalu dipakai setiap bot masuk/stay di room
 // (masuk room rumah pas start, balik lagi habis ke-drop, pindah atau
-// pulang). Bisa diubah lewat env DEFAULT_OUTFIT_NO.
+// pulang). Dicari BERDASARKAN NAMA, bukan nomor — urutan daftar outfit
+// di server bisa berubah (yang kemarin no. 1 bisa jadi no. 2 besok,
+// karena outfit yang terakhir dipakai naik ke atas). Nama bisa diubah
+// lewat env DEFAULT_OUTFIT_NAME; kalau namanya tidak ketemu, jatuh ke
+// DEFAULT_OUTFIT_NO.
 const DEFAULT_OUTFIT_NO = Number(process.env.DEFAULT_OUTFIT_NO || 1) || 1;
+const DEFAULT_OUTFIT_NAME = process.env.DEFAULT_OUTFIT_NAME || 'XTC';
 
 // Room "rumah" bot — tempat dia pulang kalau disuruh !pulang. Default:
 // room pertama di IMVU_ROOM_ID (CIMOL GOBLOG).
@@ -314,6 +319,9 @@ async function rejoinWithOutfit(bot, roomId, idx, name) {
     // Cek participant record yang BARU (dibuat pas masuk lagi) — ini yang
     // dibaca HP. Kalau ini sudah outfit baru, HP seharusnya lihat.
     await logServerLook(bot, fresh, 'sesudah keluar-masuk room');
+    // Keluar-masuk room bikin kursi hilang (masuk lagi = berdiri) — kalau
+    // bot tadi lagi duduk, dudukin lagi.
+    await restoreSeatAfterRejoin(bot, fresh);
     console.log(`👕 Bot balik ke room ${fresh.name || roomId} pakai outfit "${name}" (HP seharusnya lihat sekarang).`);
     return true;
   } catch (e) {
@@ -342,15 +350,32 @@ async function wearOutfitNumber(bot, room, n) {
   }
 }
 
+// Cari nomor outfit default berdasarkan nama (daftar outfit server bisa
+// berubah urutannya). Balik nomornya (1-based), atau fallbackNo kalau
+// namanya tidak ketemu.
+function resolveDefaultOutfitIndex(outfits, name, fallbackNo) {
+  const i = outfits.findIndex((o) => o.name.toLowerCase() === String(name || '').toLowerCase());
+  return i >= 0 ? i + 1 : fallbackNo;
+}
+
+// Pakai outfit default (berdasarkan nama, XTC) di room ini, tanpa balas
+// chat. Balik nama outfit kalau berhasil, null kalau gagal.
+async function wearDefaultOutfit(bot, room) {
+  const outfits = await listOutfits(bot.client).catch(() => []);
+  const n = resolveDefaultOutfitIndex(outfits, DEFAULT_OUTFIT_NAME, DEFAULT_OUTFIT_NO);
+  return wearOutfitNumber(bot, room, n);
+}
+
 // Jalankan perintah pindah/pulang: balas konfirmasi, pindah bot,
 // umumkan kedatangan kalau room tujuannya room rumah (di room orang
 // lain bot diam saja, cuma nunggu perintah admin). Bot selalu pakai
-// outfit default (no. 1) begitu sampai di room tujuan — diam-diam,
-// tanpa ngomong di room orang.
-async function handleMove(bot, reply, targetId, outfitNo = DEFAULT_OUTFIT_NO) {
+// outfit default (berdasarkan nama, XTC) begitu sampai di room tujuan —
+// diam-diam, tanpa ngomong di room orang.
+async function handleMove(bot, reply, targetId, outfitNo = null) {
   const home = targetId === HOME_ROOM_ID;
   if (bot.rooms.has(targetId) && bot.rooms.size === 1) {
-    await wearOutfitNumber(bot, bot.rooms.get(targetId), outfitNo);
+    if (outfitNo) await wearOutfitNumber(bot, bot.rooms.get(targetId), outfitNo);
+    else await wearDefaultOutfit(bot, bot.rooms.get(targetId));
     await reply(home ? 'Gue udah di rumah, bos' : 'Gue udah di room itu, bos');
     return;
   }
@@ -362,9 +387,11 @@ async function handleMove(bot, reply, targetId, outfitNo = DEFAULT_OUTFIT_NO) {
   await reply(home ? 'Siap bos, gue pulang ke CIMOL GOBLOG...'
     : 'siap bos otw rusuh');
   const target = await moveBotToRoom(bot, targetId);
-  if (outfitNo && outfitName) {
+  if (outfitNo) {
     const worn = await wearOutfitNumber(bot, target, outfitNo);
     if (!worn) console.log(`⚠️ Gagal pakai outfit no. ${outfitNo} setelah masuk room ${target.id}.`);
+  } else {
+    await wearDefaultOutfit(bot, target);
   }
   if (target.id === HOME_ROOM_ID) await target.say(`Halo bos! Gue cilok, udah balik ke rumah`);
   console.log(`${home ? '🏠 Bot pulang' : '🚪 Bot pindah'} ke room: ${target.name || targetId} (${target.id})`);
@@ -543,12 +570,104 @@ async function waitForSeat(bot, room, wantSeated, timeoutMs = 5000) {
   }
 }
 
+// Kursi yang sedang diduduki bot di tiap room (shortRoomId -> { seatNumber, furniId }).
+// Dipakai supaya kalau bot keluar-masuk room lagi (rejoin), dia balik duduk
+// di kursi yang sama, bukan berdiri.
+const currentSeatByRoom = new Map();
+
+// Update kursi bot DI SERVER (participant record room) — biar HP juga lihat.
+// `*msg SeatAssignment` itu pesan antar-client: PC langsung nerapin, HP
+// kemungkinan cuma baca data kursi dari server. Balik true kalau data kursi
+// server sekarang sama dengan yang diminta. Tidak pernah throw.
+async function setServerSeat(bot, room, seatNumber, furniId) {
+  try {
+    const url = room.session.participantUrl;
+    let ok = false;
+    for (const method of ['POST', 'PUT']) {
+      try {
+        await bot.client.request(url, { method, data: { seat_number: seatNumber, seat_furni_id: furniId } });
+        console.log(`🪑 ${method} participant -> OK (kursi ${seatNumber} furnitur ${furniId})`);
+        ok = true;
+        break;
+      } catch (e) {
+        console.log(`🪑 ${method} participant gagal: ${e.message}`);
+      }
+    }
+    if (!ok) return false;
+    const after = await bot.client.resource(url, ChatParticipant, { force: true }).catch(() => null);
+    const same = after && Number(after.seatNumber) === Number(seatNumber) && Number(after.seatFurniId) === Number(furniId);
+    if (!same) console.log(`🪑 Kursi server TIDAK sama: mau ${seatNumber}:${furniId} tapi server ${after?.seatNumber}:${after?.seatFurniId}`);
+    return !!same;
+  } catch (e) {
+    console.log(`🪑 Update kursi server gagal: ${e.message}`);
+    return false;
+  }
+}
+
+// Baca ulang participant record bot dari SERVER — kursi apa yang disimpan
+// server buat bot di room ini. Balik { seatNumber, furniId } atau null.
+async function logServerSeat(bot, room, label) {
+  try {
+    const me = await bot.client.resource(room.session.participantUrl, ChatParticipant, { force: true });
+    console.log(`🪑 [${label}] kursi server buat bot di room: ${me?.seatNumber || 0}:${me?.seatFurniId || 0}`);
+    return { seatNumber: Number(me?.seatNumber) || 0, furniId: Number(me?.seatFurniId) || 0 };
+  } catch (e) {
+    console.log(`🪑 [${label}] baca participant gagal: ${e.message}`);
+    return null;
+  }
+}
+
+// Kirim SeatAssignment buat satu kursi spesifik, tunggu sampai data kursi
+// bot sendiri (cache lokal) berubah. Balik true kalau berhasil.
+async function trySitAtSeat(bot, room, seatNumber, furniId) {
+  const botCid = bot.client.account.id;
+  await room.session.send(`*msg SeatAssignment 0 ${botCid} ${seatNumber} ${furniId}`);
+  return waitForSeat(bot, room, seatNumber > 0, 5000);
+}
+
+// Balik duduk setelah bot keluar-masuk room: kalau data kursi server sudah
+// benar (ikut kebawa pas masuk lagi), selesai; kalau tidak, kirim lagi
+// SeatAssignment buat kursi yang tadi diduduki, kalau kursinya sudah
+// diambil orang lain cari kursi kosong lain. Tidak pernah throw, tidak
+// balas chat.
+async function restoreSeatAfterRejoin(bot, room) {
+  const key = shortRoomId(room.id);
+  const seat = currentSeatByRoom.get(key);
+  if (!seat) return;
+  try {
+    const server = await logServerSeat(bot, room, 'sesudah masuk lagi');
+    if (server && server.seatNumber === seat.seatNumber && server.furniId === seat.furniId) {
+      console.log(`🪑 Kursi server sudah ${seat.seatNumber}:${seat.furniId}, tidak perlu duduk ulang.`);
+      return;
+    }
+    console.log(`🪑 Balik duduk: kursi ${seat.seatNumber} di furnitur ${seat.furniId} ...`);
+    if (await trySitAtSeat(bot, room, seat.seatNumber, seat.furniId)) {
+      console.log(`🪑 Balik duduk berhasil: kursi ${seat.seatNumber} di furnitur ${seat.furniId}.`);
+      await setServerSeat(bot, room, seat.seatNumber, seat.furniId);
+      return;
+    }
+    console.log(`🪑 Kursi ${seat.seatNumber} di furnitur ${seat.furniId} sudah tidak bisa, cari kursi lain...`);
+    const seats = await findFreeSeats(bot, room).catch(() => []);
+    for (const s of seats.slice(0, 8)) {
+      if (await trySitAtSeat(bot, room, s.seatNumber, s.furniId)) {
+        currentSeatByRoom.set(key, { seatNumber: s.seatNumber, furniId: s.furniId });
+        console.log(`🪑 Balik duduk berhasil di kursi lain: kursi ${s.seatNumber} di furnitur ${s.furniId}.`);
+        await setServerSeat(bot, room, s.seatNumber, s.furniId);
+        return;
+      }
+    }
+    console.log('🪑 Balik duduk gagal — bot tetap berdiri.');
+    currentSeatByRoom.delete(key);
+  } catch (e) {
+    console.log(`🪑 Balik duduk gagal: ${e.message}`);
+  }
+}
+
 // Aksi kendali avatar — dipakai perintah !... dan perintah natural
 // ("duduk", "berdiri", "outfit ..."). room = BotRoom tempat perintah
 // itu diketik; reply = fungsi buat membalas di tempat yang sama.
 async function doSit(bot, room, reply) {
   try {
-    const botCid = bot.client.account.id;
     const seats = await findFreeSeats(bot, room);
     if (seats.length === 0) { await reply('Maaf bos, gue nggak nemu kursi kosong di room ini.'); return; }
     // Coba kursi satu-satu sampai ada yang benar-benar keduduk: kirim
@@ -557,9 +676,13 @@ async function doSit(bot, room, reply) {
     // berhenti — masih ada kursi lain di room.
     for (const seat of seats.slice(0, 8)) {
       console.log(`🪑 Coba duduk: kursi ${seat.seatNumber} di furnitur ${seat.furniId} ...`);
-      await room.session.send(`*msg SeatAssignment 0 ${botCid} ${seat.seatNumber} ${seat.furniId}`);
-      if (await waitForSeat(bot, room, true, 5000)) {
+      if (await trySitAtSeat(bot, room, seat.seatNumber, seat.furniId)) {
         console.log(`🪑 Duduk berhasil: kursi ${seat.seatNumber} di furnitur ${seat.furniId}.`);
+        currentSeatByRoom.set(shortRoomId(room.id), { seatNumber: seat.seatNumber, furniId: seat.furniId });
+        // Update kursi di server biar HP juga lihat (pesan SeatAssignment
+        // cuma dibaca PC). Gagal update server tidak menggagalkan duduk.
+        await setServerSeat(bot, room, seat.seatNumber, seat.furniId);
+        await logServerSeat(bot, room, 'sesudah duduk');
         await reply('Siap bos, gue udah duduk');
         return;
       }
@@ -576,8 +699,12 @@ async function doStand(bot, room, reply) {
   try {
     const botCid = bot.client.account.id;
     await room.session.send(`*msg SeatAssignment 0 ${botCid} 0 0`);
-    if (await waitForSeat(bot, room, false, 5000)) await reply('Siap bos, gue udah berdiri');
-    else await reply('Siap bos, perintah berdirinya udah gue kirim');
+    if (await waitForSeat(bot, room, false, 5000)) {
+      currentSeatByRoom.delete(shortRoomId(room.id));
+      await setServerSeat(bot, room, 0, 0);
+      await logServerSeat(bot, room, 'sesudah berdiri');
+      await reply('Siap bos, gue udah berdiri');
+    } else await reply('Siap bos, perintah berdirinya udah gue kirim');
   } catch (e) {
     console.error('berdiri gagal:', e.message);
     await reply('⚠️ Perintah berdiri gagal, coba lagi sebentar ya.');
@@ -895,6 +1022,16 @@ if (process.argv.includes('--test')) {
     const got = samePidSet(a, b);
     console.log(`  samePidSet([${a}], [${b}]) = ${got} ${got === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
   }
+  // Tes cari outfit default berdasarkan nama (urutan daftar bisa berubah).
+  const fakeOutfitsDefault = [{ name: 'SANTAI', pids: ['1'] }, { name: 'XTC', pids: ['2'] }];
+  for (const [name, fallback, expect] of [
+    ['XTC', 1, 2],
+    ['xtc', 1, 2],
+    ['tidak ada', 1, 1],
+  ]) {
+    const got = resolveDefaultOutfitIndex(fakeOutfitsDefault, name, fallback);
+    console.log(`  default "${name}" -> no. ${got} ${got === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
+  }
   // Tes nama outfit polos ("santai" / "xtc", tanpa kata "outfit"):
   // parsing bentuknya + cocokin ke daftar outfit (seperti dispatcher).
   console.log('\n--- Tes nama outfit polos ---');
@@ -1139,9 +1276,11 @@ async function runBotForever() {
       bot.on('roomRejoin', async (room) => {
         console.log(`↻ Balik lagi ke room: ${room.name}`);
         // Balik pakai outfit yang terakhir dipilih di room ini (kalau ada),
-        // kalau tidak ada baru outfit default no. 1.
+        // kalau tidak ada baru outfit default (berdasarkan nama, XTC).
         const cur = currentOutfitByRoom.get(shortRoomId(room.id));
-        await wearOutfitNumber(bot, room, cur?.idx || DEFAULT_OUTFIT_NO);
+        if (cur?.idx) await wearOutfitNumber(bot, room, cur.idx);
+        else await wearDefaultOutfit(bot, room);
+        await restoreSeatAfterRejoin(bot, room);
       });
       bot.on('roomLeave', (room, reason) => console.log(`- Keluar dari ${room.name}: ${reason} (nyoba balik...)`));
       bot.on('booted', (room, by) => console.log(`! Di-boot dari ${room.name} oleh ${by} (nyoba balik...)`));
@@ -1166,9 +1305,9 @@ async function runBotForever() {
         console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
       }
       // Outfit default: setiap masuk room (termasuk room rumah pas
-      // start), bot langsung pakai outfit no. 1.
+      // start), bot langsung pakai outfit default (berdasarkan nama, XTC).
       for (const room of joined) {
-        await wearOutfitNumber(bot, room, DEFAULT_OUTFIT_NO);
+        await wearDefaultOutfit(bot, room);
       }
       // Jalur 2 — sapa orang yang SUDAH ada di room pas bot masuk (mereka
       // tidak memicu participantJoin). Cuma di room rumah; di room orang
