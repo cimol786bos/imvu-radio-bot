@@ -607,7 +607,7 @@ async function doOutfit(bot, room, reply, arg) {
     // 3) Balas dulu (masih di room), baru keluar-masuk kalau look AKUN sudah
     // terverifikasi baru. Jangan nunggu participant record berubah dulu —
     // dia baru berubah SETELAH bot masuk lagi.
-    await reply(`Siap bos, gue ganti ke outfit "${pick.name}"`);
+    await reply(`Siap bos, gua ke mode ${pick.name.toLowerCase()}`);
     if (synced) await rejoinWithOutfit(bot, room.id, idx, pick.name);
     else console.log('👕 Look akun tidak terverifikasi berubah — bot tidak keluar-masuk room. Cek log di atas.');
   } catch (e) {
