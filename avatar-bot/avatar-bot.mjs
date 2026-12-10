@@ -446,20 +446,16 @@ async function handleGasVisit(bot, reply, targetId) {
     await handleMove(bot, reply, targetId);
     return;
   }
-  // Balasan pindah tetap "siap bos otw rusuh", ditambah info timer.
-  let timerNoted = false;
+  // Balasan gas: cukup "Siap bos otw rusuh" (tanpa info timer).
   const gasReply = async (m) => {
-    if (m === 'siap bos otw rusuh') {
-      timerNoted = true;
-      await reply(`Siap bos otw rusuh, ${GAS_VISIT_MINUTES} menit lagi gua pulang sendiri pakai ${GAS_HOME_OUTFIT}`);
-    } else await reply(m);
+    if (m === 'siap bos otw rusuh') await reply('Siap bos otw rusuh');
+    else await reply(m);
   };
   await handleMove(bot, gasReply, targetId);
   if (!bot.rooms.has(targetId)) {
     console.log('🚪 Gas gagal: bot tidak ada di room target, timer tidak dipasang.');
     return;
   }
-  if (!timerNoted) await reply(`${GAS_VISIT_MINUTES} menit lagi gua pulang sendiri pakai ${GAS_HOME_OUTFIT}`);
   const ms = GAS_VISIT_MINUTES * 60_000;
   const backAt = new Date(Date.now() + ms);
   console.log(`🚪 Timer pulang otomatis dipasang: bot balik ke room rumah ${backAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} pakai ${GAS_HOME_OUTFIT}.`);
