@@ -136,6 +136,12 @@ Catatan:
 - **Ganti outfit** pakai outfit yang sudah disimpan di akun bot
   (iDenis). Simpan dulu outfit-nya lewat aplikasi IMVU, baru bot bisa
   memakainya. `outfit` menampilkan daftarnya.
+- **Kenapa bot keluar-masuk room pas ganti outfit:** perintah
+  `*putOnOutfit` cuma pesan antar-client — user PC langsung lihat
+  ganti, tapi user Android/iPhone tidak (HP baca tampilan avatar dari
+  server pas join). Makanya bot juga update look akunnya di server,
+  lalu keluar-masuk room supaya HP baca tampilan baru. Bot bakal
+  kelihatan hilang sebentar lalu balik lagi pakai outfit yang dipilih.
 - **Duduk**: bot ambil daftar furnitur room dari relasi furniture di
   scene room, hitung kursinya dari stance di file aset tiap furnitur,
   lalu duduk di kursi kosong pertama. Kalau di room lo tidak ada kursi

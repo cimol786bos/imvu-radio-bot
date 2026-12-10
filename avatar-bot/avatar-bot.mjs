@@ -43,7 +43,7 @@
  *   BOT_PREFIX      awalan perintah, default !
  */
 import { Bot } from '@imvu/bot';
-import { Client } from '@imvu/client';
+import { Client, Avatar, ChatParticipant } from '@imvu/client';
 
 const RADIO_URL = (process.env.RADIO_URL || 'http://localhost:8000').replace(/\/$/, '');
 const PREFIX = process.env.BOT_PREFIX || '!';
@@ -221,6 +221,94 @@ function pickOutfit(outfits, arg) {
   return outfits.find((o) => o.name.toLowerCase().includes(arg.toLowerCase())) || null;
 }
 
+// Outfit yang sedang dipakai bot di tiap room (roomId -> { name, pids, idx }).
+// Dipakai supaya kalau bot keluar-masuk room lagi (rejoin), dia balik pakai
+// outfit yang terakhir dipilih, bukan selalu reset ke no. 1.
+const currentOutfitByRoom = new Map();
+
+// URL look server untuk daftar product id, seperti yang ditulis API:
+// https://api.imvu.com/look/<pid>%2C<pid>...
+function lookUrlFor(pids) {
+  return `https://api.imvu.com/look/${pids.join('%2C')}`;
+}
+
+// Pakai satu outfit (sudah dipilih) di room ini: kirim baris *putOnOutfit
+// + catat sebagai outfit yang sedang dipakai di room ini.
+async function wearOutfitPick(bot, room, pick, idx) {
+  await room.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
+  currentOutfitByRoom.set(room.id, { name: pick.name, pids: [...pick.pids], idx: idx || null });
+  console.log(`👕 Bot ganti ke outfit "${pick.name}" di room ${room.name || room.id}`);
+}
+
+// Update tampilan avatar akun bot DI SERVER IMVU (biar HP juga lihat).
+// `*putOnOutfit` itu cuma pesan antar-client: PC langsung ganti, HP tidak
+// (HP baca look dari server pas join). Jadi look akun harus diubah lewat
+// REST, lalu bot keluar-masuk room supaya participant record yang baru
+// kebawa look baru. Balik true kalau look akun sekarang sama dengan pids
+// yang diminta. Tidak pernah throw — gagal cuma dicatat di log.
+async function setAccountLook(bot, pids) {
+  const cid = bot.client.account.id;
+  const want = lookUrlFor(pids);
+  try {
+    const me = await bot.client.users.fetch(cid, { force: true });
+    const avatarUrl = me?.relations?.avatar;
+    console.log(`👕 Avatar akun: ${avatarUrl || '(tidak ada relasi avatar)'}`);
+    if (!avatarUrl) return false;
+    const before = await bot.client.resource(avatarUrl, Avatar, { force: true }).catch(() => null);
+    console.log(`👕 Look akun sekarang: ${before?.lookUrl || '-'} (updateTarget: ${JSON.stringify(before?.updateTarget) || '-'})`);
+    let ok = false;
+    for (const method of ['PUT', 'POST']) {
+      try {
+        await bot.client.request(avatarUrl, { method, data: { look_url: want } });
+        console.log(`👕 ${method} ${avatarUrl} -> OK`);
+        ok = true;
+        break;
+      } catch (e) {
+        console.log(`👕 ${method} avatar gagal: ${e.message}`);
+      }
+    }
+    if (!ok) return false;
+    const after = await bot.client.resource(avatarUrl, Avatar, { force: true }).catch(() => null);
+    console.log(`👕 Look akun sesudah update: ${after?.lookUrl || '-'}`);
+    return (after?.lookUrl || '') === want;
+  } catch (e) {
+    console.log(`👕 Update look akun gagal: ${e.message}`);
+    return false;
+  }
+}
+
+// Baca ulang participant record bot dari SERVER (bukan cache lokal yang
+// sudah ditambal baris chat) — buat diagnosa: look apa yang disimpan
+// server buat bot di room ini. Balik daftar pids-nya, atau null kalau gagal.
+async function logServerLook(bot, room, label) {
+  try {
+    const me = await bot.client.resource(room.session.participantUrl, ChatParticipant, { force: true });
+    const pids = me?.productIds || [];
+    console.log(`👕 [${label}] look server buat bot di room: ${me?.lookUrl || '-'} (pids: ${pids.join(',') || '-'})`);
+    return pids;
+  } catch (e) {
+    console.log(`👕 [${label}] baca participant gagal: ${e.message}`);
+    return null;
+  }
+}
+
+// Keluar-masuk room biar HP baca participant record baru (dengan look
+// server yang sudah diupdate). Setelah masuk, pakai lagi outfit yang
+// dipilih (idx). Gagal masuk ditangani watchdog; tidak pernah throw.
+async function rejoinWithOutfit(bot, roomId, idx, name) {
+  try {
+    console.log(`👕 Bot keluar-masuk room biar HP lihat outfit "${name}"...`);
+    await bot.leave(roomId);
+    const fresh = await joinRoomFresh(bot, roomId, 3);
+    await wearOutfitNumber(bot, fresh, idx);
+    console.log(`👕 Bot balik ke room ${fresh.name || roomId} pakai outfit "${name}" (HP seharusnya lihat sekarang).`);
+    return true;
+  } catch (e) {
+    console.error(`👕 Keluar-masuk room gagal: ${e.message} — watchdog bakal coba masukin lagi.`);
+    return false;
+  }
+}
+
 // Pakai outfit nomor ke-n di room ini, tanpa balas chat (biar room
 // orang lain tetap diam). Balik nama outfit kalau berhasil, null kalau
 // gagal — kegagalan cuma dicatat di log.
@@ -230,8 +318,10 @@ async function wearOutfitNumber(bot, room, n) {
     const pick = outfits[n - 1];
     if (!pick) { console.log(`⚠️ Outfit no. ${n} nggak ada (cuma ${outfits.length} outfit tersimpan).`); return null; }
     await new Promise((r) => setTimeout(r, 2000)); // kasih waktu avatar kelar masuk room
-    await room.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
-    console.log(`👕 Bot ganti ke outfit no. ${n}: "${pick.name}" di room ${room.name || room.id}`);
+    await wearOutfitPick(bot, room, pick, n);
+    // Biar look akun di server tidak ketinggalan dari outfit yang dipakai
+    // (HP baca look server pas join) — gagal sync tidak menggagalkan pakai.
+    await setAccountLook(bot, pick.pids);
     return pick.name;
   } catch (e) {
     console.error(`ganti outfit no. ${n} gagal:`, e.message);
@@ -492,8 +582,16 @@ async function doOutfit(bot, room, reply, arg) {
     }
     const pick = pickOutfit(outfits, arg);
     if (!pick) { await reply(`Outfit "${arg}" nggak ketemu. Ketik outfit buat liat daftarnya.`); return; }
-    await room.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
+    const idx = outfits.indexOf(pick) + 1;
+    // 1) Baris *putOnOutfit — PC langsung lihat ganti.
+    await wearOutfitPick(bot, room, pick, idx);
+    // 2) Update look akun di server — HP baca look dari server, bukan baris chat.
+    const synced = await setAccountLook(bot, pick.pids);
+    await logServerLook(bot, room, 'sesudah ganti outfit');
+    // 3) Balas dulu (masih di room), baru keluar-masuk kalau look server sudah baru.
     await reply(`Siap bos, gue ganti ke outfit "${pick.name}"`);
+    if (synced) await rejoinWithOutfit(bot, room.id, idx, pick.name);
+    else console.log('👕 Look server belum berubah — HP kemungkinan masih lihat outfit lama. Cek log di atas.');
   } catch (e) {
     console.error('outfit gagal:', e.message);
     await reply('⚠️ Ganti outfit gagal, coba lagi sebentar ya.');
@@ -761,6 +859,15 @@ if (process.argv.includes('--test')) {
     const got = pickOutfit(fakeOutfits, arg);
     console.log(`  "${arg}" -> ${got?.name || null} ${(got?.name || null) === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
   }
+  // Tes look URL server buat outfit (yang dibaca HP pas join).
+  console.log('\n--- Tes look URL outfit ---');
+  for (const [pids, expect] of [
+    [['80', '123'], 'https://api.imvu.com/look/80%2C123'],
+    [['191'], 'https://api.imvu.com/look/191'],
+  ]) {
+    const got = lookUrlFor(pids);
+    console.log(`  [${pids.join(',')}] -> ${got} ${got === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
+  }
   // Tes nama outfit polos ("santai" / "xtc", tanpa kata "outfit"):
   // parsing bentuknya + cocokin ke daftar outfit (seperti dispatcher).
   console.log('\n--- Tes nama outfit polos ---');
@@ -1004,7 +1111,10 @@ async function runBotForever() {
       bot.on('roomJoin', (room) => console.log(`+ Masuk room: ${room.name} (${room.participants.size} orang di dalam)`));
       bot.on('roomRejoin', async (room) => {
         console.log(`↻ Balik lagi ke room: ${room.name}`);
-        await wearOutfitNumber(bot, room, DEFAULT_OUTFIT_NO); // balik pakai outfit default
+        // Balik pakai outfit yang terakhir dipilih di room ini (kalau ada),
+        // kalau tidak ada baru outfit default no. 1.
+        const cur = currentOutfitByRoom.get(room.id);
+        await wearOutfitNumber(bot, room, cur?.idx || DEFAULT_OUTFIT_NO);
       });
       bot.on('roomLeave', (room, reason) => console.log(`- Keluar dari ${room.name}: ${reason} (nyoba balik...)`));
       bot.on('booted', (room, by) => console.log(`! Di-boot dari ${room.name} oleh ${by} (nyoba balik...)`));
