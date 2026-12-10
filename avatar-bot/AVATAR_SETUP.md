@@ -103,6 +103,8 @@ dibisikin: "Maaf bos, perintah itu cuma buat yang diizinin."
 !tendang <nama>   tendang orang dari room (nama atau cid; bot harus jadi moderator room)
 !admin            liat siapa saja yang boleh merintah bot
 !room <id/link>   pindah bot ke room lain (id room atau link room-nya)
+!gas <id/link>    gas 10 menit ke room lain pakai XTC, lalu pulang
+                  sendiri ke CIMOL GOBLOG pakai SANTAI
 !pulang           balik bot ke room CIMOL GOBLOG
 ```
 
@@ -115,6 +117,15 @@ cilok masuk room 297943180-227
 cilok masuk room <link room>
 cilok pulang
 ```
+
+**Gas (kunjungan 10 menit):** `cilok gas room <id>` / `!gas <id>`
+bot pindah ke room target pakai outfit XTC, lalu setelah 10 menit
+pulang sendiri ke CIMOL GOBLOG pakai outfit SANTAI. Timer-nya batal
+kalau sebelum 10 menit ada perintah pindah/pulang manual, atau ada
+perintah gas baru. Kalau bot restart (deploy) selama kunjungan,
+timer-nya hilang dan bot tetap di room target sampai disuruh pulang.
+Musik di room target tetap butuh owner room itu paste URL stream ke
+setting Media → Radio Streaming room-nya, sama kayak `!room`.
 
 Duduk, berdiri, dan outfit juga bisa tanpa `!` — cukup ketik aja
 (admin saja; orang lain yang ketik bakal diabaikan diam-diam):

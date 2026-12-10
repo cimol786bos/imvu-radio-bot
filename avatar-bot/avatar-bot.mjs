@@ -101,19 +101,24 @@ function parseRoomId(text) {
 
 // Perintah pindah/pulang pakai bahasa natural, tanpa "!":
 //   "cilok masuk room 297943180-227" / "cilok masuk ke room <link>"
-//   "cilok gas room 297943180-227" / "cilok gas ke room <link>"
+//   "cilok gas room 297943180-227" / "cilok gas ke room <link>" (gas =
+//   kunjungan 10 menit: ke room target pakai XTC, lalu pulang sendiri
+//   ke CIMOL GOBLOG pakai SANTAI)
 //   "cilok pulang" / "cilok balik ke rumah"
-// Balik { type: 'room', roomId } / { type: 'home' } / { type: 'room-noid' }
+// Balik { type: 'room', roomId } / { type: 'gas', roomId } /
+// { type: 'home' } / { type: 'room-noid' } / { type: 'gas-noid' }
 // atau null kalau bukan perintah pindah.
 function parseMoveCommand(text) {
   const t = (text || '').trim();
   const m = t.match(/^(?:cilok|dj\s*bro|djbro)\s+(.*)$/i);
   if (!m) return null;
   const rest = m[1].trim();
-  const mm = rest.match(/^(?:masuk|pindah|join|gas)\s+(?:ke\s+)?room\s*(.*)$/i);
+  const mm = rest.match(/^(masuk|pindah|join|gas)\s+(?:ke\s+)?room\s*(.*)$/i);
   if (mm) {
-    const roomId = parseRoomId(mm[1] || '');
-    return roomId ? { type: 'room', roomId } : { type: 'room-noid' };
+    const roomId = parseRoomId(mm[2] || '');
+    const isGas = mm[1].toLowerCase() === 'gas';
+    if (!roomId) return { type: isGas ? 'gas-noid' : 'room-noid' };
+    return { type: isGas ? 'gas' : 'room', roomId };
   }
   if (/^(pulang|balik)(?:\s+ke\s+rumah)?$/i.test(rest)) return { type: 'home' };
   return null;
@@ -370,12 +375,14 @@ async function wearDefaultOutfit(bot, room) {
 // umumkan kedatangan kalau room tujuannya room rumah (di room orang
 // lain bot diam saja, cuma nunggu perintah admin). Bot selalu pakai
 // outfit default (berdasarkan nama, XTC) begitu sampai di room tujuan —
-// diam-diam, tanpa ngomong di room orang.
-async function handleMove(bot, reply, targetId, outfitNo = null) {
+// diam-diam, tanpa ngomong di room orang. Pindah/pulang manual selalu
+// membatalkan timer pulang otomatis dari kunjungan "gas" (kalau ada).
+async function handleMove(bot, reply, targetId, outfitNo = null, wearDefault = true) {
+  clearGasReturn('pindah/pulang manual');
   const home = targetId === HOME_ROOM_ID;
   if (bot.rooms.has(targetId) && bot.rooms.size === 1) {
     if (outfitNo) await wearOutfitNumber(bot, bot.rooms.get(targetId), outfitNo);
-    else await wearDefaultOutfit(bot, bot.rooms.get(targetId));
+    else if (wearDefault) await wearDefaultOutfit(bot, bot.rooms.get(targetId));
     await reply(home ? 'Gue udah di rumah, bos' : 'Gue udah di room itu, bos');
     return;
   }
@@ -390,11 +397,89 @@ async function handleMove(bot, reply, targetId, outfitNo = null) {
   if (outfitNo) {
     const worn = await wearOutfitNumber(bot, target, outfitNo);
     if (!worn) console.log(`⚠️ Gagal pakai outfit no. ${outfitNo} setelah masuk room ${target.id}.`);
-  } else {
+  } else if (wearDefault) {
     await wearDefaultOutfit(bot, target);
   }
   if (target.id === HOME_ROOM_ID) await target.say(`Halo bos! Gue cilok, udah balik ke rumah`);
   console.log(`${home ? '🏠 Bot pulang' : '🚪 Bot pindah'} ke room: ${target.name || targetId} (${target.id})`);
+}
+
+// Kunjungan "gas": bot ke room target pakai XTC, lalu setelah
+// GAS_VISIT_MINUTES menit pulang sendiri ke room rumah (CIMOL GOBLOG)
+// pakai SANTAI. Timer cuma di memori — kalau bot restart (deploy)
+// selama kunjungan, timer hilang dan bot tetap di room target sampai
+// ada yang nyuruh pulang.
+const GAS_VISIT_MINUTES = Number(process.env.GAS_VISIT_MINUTES || 10) || 10;
+const GAS_OUTFIT = 'xtc';      // outfit di room target
+const GAS_HOME_OUTFIT = 'santai'; // outfit pas pulang ke rumah
+let pendingGasReturn = null;    // { timer, targetId } atau null
+
+function clearGasReturn(reason) {
+  if (!pendingGasReturn) return;
+  clearTimeout(pendingGasReturn.timer);
+  console.log(`🚪 Timer pulang otomatis dibatalkan (${reason}).`);
+  pendingGasReturn = null;
+}
+
+// Ganti outfit berdasarkan nama sampai kelihatan di HP juga (baris chat +
+// update look akun + keluar-masuk room). Dipakai pulang otomatis gas.
+// Balik true kalau look akun terverifikasi.
+async function wearOutfitByNameEverywhere(bot, room, outfitName) {
+  const outfits = await listOutfits(bot.client).catch(() => []);
+  const idx = resolveDefaultOutfitIndex(outfits, outfitName, null);
+  if (!idx) { console.log(`🚪 Outfit "${outfitName}" tidak ketemu, bot tetap pakai outfit sekarang.`); return false; }
+  const pick = outfits[idx - 1];
+  await wearOutfitPick(bot, room, pick, idx);
+  const synced = await setAccountLook(bot, pick.pids);
+  await logServerLook(bot, room, 'sesudah ganti outfit (pulang)');
+  if (synced) await rejoinWithOutfit(bot, room.id, idx, pick.name);
+  else console.log('👕 Look akun tidak terverifikasi berubah — bot tidak keluar-masuk room. Cek log di atas.');
+  return synced;
+}
+
+// "cilok gas room <id>" / "!gas <id>": pindah ke room target pakai XTC,
+// lalu setelah GAS_VISIT_MINUTES menit pulang sendiri ke CIMOL GOBLOG
+// pakai SANTAI. Kalau targetnya room rumah, jadinya pulang biasa saja.
+async function handleGasVisit(bot, reply, targetId) {
+  clearGasReturn('ada perintah gas baru');
+  if (targetId === HOME_ROOM_ID) {
+    await handleMove(bot, reply, targetId);
+    return;
+  }
+  // Balasan pindah tetap "siap bos otw rusuh", ditambah info timer.
+  let timerNoted = false;
+  const gasReply = async (m) => {
+    if (m === 'siap bos otw rusuh') {
+      timerNoted = true;
+      await reply(`Siap bos otw rusuh, ${GAS_VISIT_MINUTES} menit lagi gua pulang sendiri pakai ${GAS_HOME_OUTFIT}`);
+    } else await reply(m);
+  };
+  await handleMove(bot, gasReply, targetId);
+  if (!bot.rooms.has(targetId)) {
+    console.log('🚪 Gas gagal: bot tidak ada di room target, timer tidak dipasang.');
+    return;
+  }
+  if (!timerNoted) await reply(`${GAS_VISIT_MINUTES} menit lagi gua pulang sendiri pakai ${GAS_HOME_OUTFIT}`);
+  const ms = GAS_VISIT_MINUTES * 60_000;
+  const backAt = new Date(Date.now() + ms);
+  console.log(`🚪 Timer pulang otomatis dipasang: bot balik ke room rumah ${backAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} pakai ${GAS_HOME_OUTFIT}.`);
+  pendingGasReturn = {
+    targetId,
+    timer: setTimeout(async () => {
+      pendingGasReturn = null;
+      console.log(`🚪 ${GAS_VISIT_MINUTES} menit habis — bot pulang sendiri ke room rumah pakai ${GAS_HOME_OUTFIT}.`);
+      try {
+        if (!HOME_ROOM_ID) { console.log('🚪 Room rumah belum disetting, bot tetap di room target.'); return; }
+        // Pindah tanpa pakai outfit default dulu (biar tidak dobel) —
+        // langsung pakai SANTAI sampai kelihatan di HP.
+        await handleMove(bot, async () => {}, HOME_ROOM_ID, null, false);
+        const room = bot.rooms.get(HOME_ROOM_ID);
+        if (room) await wearOutfitByNameEverywhere(bot, room, GAS_HOME_OUTFIT);
+      } catch (e) {
+        console.error('🚪 Pulang otomatis gagal:', e.message);
+      }
+    }, ms),
+  };
 }
 
 // Diagnosa chat room: baca daftar peserta chat dari API (bisa dibaca
@@ -766,13 +851,26 @@ function registerControlCommands(bot) {
   // harus paste URL stream ke setting Media → Radio Streaming room-nya,
   // dan akun iDenis harus bisa masuk ke room itu (public / sudah di-invite).
   const moveSources = { sources: ['room', 'conversation'] };
-  bot.command('room', { ...adminOnly, ...moveSources, description: 'Pindah bot ke room lain: !room <id room / link room> (khusus yang diizinin)', aliases: ['join', 'pindah', 'masuk', 'gas'] }, async (ctx) => {
+  bot.command('room', { ...adminOnly, ...moveSources, description: 'Pindah bot ke room lain: !room <id room / link room> (khusus yang diizinin)', aliases: ['join', 'pindah', 'masuk'] }, async (ctx) => {
     try {
       const targetId = parseRoomId((ctx.argText || '').trim());
       if (!targetId) { await ctx.reply('Kasih id room-nya, bos. Contoh: !room 297943180-227 atau paste link room-nya.'); return; }
       await handleMove(ctx.bot, (m) => ctx.reply(m), targetId);
     } catch (e) {
       console.error('!room gagal:', e.message);
+      await ctx.reply(moveErrorReply(e));
+    }
+  });
+  // Gas: kunjungan 10 menit ke room lain pakai XTC, lalu pulang sendiri
+  // ke CIMOL GOBLOG pakai SANTAI. Timer dibatalkan kalau ada perintah
+  // pindah/pulang manual sebelum waktunya habis.
+  bot.command('gas', { ...adminOnly, ...moveSources, description: 'Gas ke room lain 10 menit pakai XTC, lalu pulang sendiri ke CIMOL GOBLOG pakai SANTAI: !gas <id room / link room> (khusus yang diizinin)', aliases: [] }, async (ctx) => {
+    try {
+      const targetId = parseRoomId((ctx.argText || '').trim());
+      if (!targetId) { await ctx.reply('Kasih id room-nya, bos. Contoh: !gas 297943180-227 atau paste link room-nya.'); return; }
+      await handleGasVisit(ctx.bot, (m) => ctx.reply(m), targetId);
+    } catch (e) {
+      console.error('!gas gagal:', e.message);
       await ctx.reply(moveErrorReply(e));
     }
   });
@@ -793,7 +891,7 @@ function registerControlCommands(bot) {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: santai, panggil semua orang "bos". PENTING — balas pakai bahasa yang sama dengan yang dipakai orang itu: kalau dia ngomong Bahasa Sunda, jawab pakai Bahasa Sunda; Bahasa Jawa, jawab pakai Bahasa Jawa; Bahasa Indonesia, jawab pakai Bahasa Indonesia; Inggris, jawab pakai Inggris; begitu juga bahasa lain. Jangan paksa jawab pakai Bahasa Indonesia kalau dia ngomong bahasa lain. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit (atau ketik langsung nama outfitnya, misal santai / xtc), !admin, !room <id room> atau "cilok gas room <id room>" (pindah ke room lain), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: santai, panggil semua orang "bos". PENTING — balas pakai bahasa yang sama dengan yang dipakai orang itu: kalau dia ngomong Bahasa Sunda, jawab pakai Bahasa Sunda; Bahasa Jawa, jawab pakai Bahasa Jawa; Bahasa Indonesia, jawab pakai Bahasa Indonesia; Inggris, jawab pakai Inggris; begitu juga bahasa lain. Jangan paksa jawab pakai Bahasa Indonesia kalau dia ngomong bahasa lain. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit (atau ketik langsung nama outfitnya, misal santai / xtc), !admin, !room <id room> atau "cilok masuk room <id room>" (pindah ke room lain), !gas <id room> atau "cilok gas room <id room>" (gas 10 menit ke room lain pakai xtc, lalu pulang sendiri ke CIMOL GOBLOG pakai santai), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -947,9 +1045,9 @@ if (process.argv.includes('--test')) {
     ['cilok masuk room 297943180-227', 'room:297943180-227'],
     ['cilok masuk ke room https://www.imvu.com/rooms/297943180-227', 'room:297943180-227'],
     ['cilok pindah room 123-4', 'room:123-4'],
-    ['cilok gas room 297943180-227', 'room:297943180-227'],
-    ['cilok gas ke room https://www.imvu.com/rooms/297943180-227', 'room:297943180-227'],
-    ['cilok gas room', 'room-noid'],
+    ['cilok gas room 297943180-227', 'gas:297943180-227'],
+    ['cilok gas ke room https://www.imvu.com/rooms/297943180-227', 'gas:297943180-227'],
+    ['cilok gas room', 'gas-noid'],
     ['cilok pulang', 'home'],
     ['cilok balik ke rumah', 'home'],
     ['cilok masuk room', 'room-noid'],
@@ -958,7 +1056,7 @@ if (process.argv.includes('--test')) {
     ['cilok putar lagu dong', null],
   ]) {
     const got = parseMoveCommand(input);
-    const label = !got ? null : got.type === 'room' ? `room:${got.roomId}` : got.type;
+    const label = !got ? null : (got.type === 'room' || got.type === 'gas') ? `${got.type}:${got.roomId}` : got.type;
     console.log(`  "${input}" -> ${label} ${label === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
   }
   // Tes perintah natural kendali avatar ("duduk", "berdiri", "outfit").
@@ -1202,6 +1300,14 @@ async function runBotForever() {
             try {
               if (move.type === 'room-noid') {
                 await message.reply('Kasih id room-nya, bos. Contoh: cilok masuk room 297943180-227');
+                return;
+              }
+              if (move.type === 'gas-noid') {
+                await message.reply('Kasih id room-nya, bos. Contoh: cilok gas room 297943180-227');
+                return;
+              }
+              if (move.type === 'gas') {
+                await handleGasVisit(bot, (m) => message.reply(m), move.roomId);
                 return;
               }
               if (move.type === 'home') {
