@@ -159,6 +159,12 @@ Catatan:
   kelihatan hilang sebentar lalu balik lagi pakai outfit yang dipilih.
   Kalau bot lagi duduk pas ganti outfit, dia bakal duduk lagi di kursi
   yang sama setelah masuk lagi.
+- **Outfit pas masuk room (pindah/gas/pulang/start):** look akun bot
+  diset ke outfit tujuan DULU sebelum masuk, supaya record di room
+  tujuan langsung kebawa outfit itu dan HP langsung lihat — misal gas
+  ke room orang langsung kelihatan pakai XTC. Sesudah masuk, record-nya
+  dicek lagi; kalau masih outfit lama, bot keluar-masuk sekali biar
+  record barunya benar.
 - **Duduk/berdiri di HP:** perintah duduk juga dikirim sebagai pesan
   antar-client, jadi bot juga update data kursinya di server supaya HP
   ikut lihat. Kalau di HP tetap tidak kelihatan, cek log Railway —

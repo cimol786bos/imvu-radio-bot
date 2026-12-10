@@ -312,6 +312,34 @@ async function logServerLook(bot, room, label) {
   }
 }
 
+// Sinkronkan outfit yang sedang dipakai ke server + HP: update look akun,
+// cek participant record di room ini — kalau record masih outfit lama
+// (dibuat pas bot masuk, sebelum look akun diupdate), keluar-masuk room
+// biar record baru kebawa look baru. Kalau record sudah benar, tidak
+// perlu keluar-masuk. Balik true kalau look akun terverifikasi.
+async function syncOutfitToServer(bot, room, pick, idx) {
+  const synced = await setAccountLook(bot, pick.pids);
+  const serverPids = await logServerLook(bot, room, 'sesudah ganti outfit');
+  if (!synced) {
+    console.log('👕 Look akun tidak terverifikasi berubah — bot tidak keluar-masuk room. Cek log di atas.');
+  } else if (serverPids && samePidSet(serverPids, pick.pids)) {
+    console.log(`👕 Participant record di room sudah "${pick.name}", tidak perlu keluar-masuk room.`);
+  } else {
+    await rejoinWithOutfit(bot, room.id, idx, pick.name);
+  }
+  return synced;
+}
+
+// Pakai satu outfit (sudah dipilih) di room ini sampai kelihatan di HP
+// juga: kirim baris *putOnOutfit (PC langsung lihat) + sinkronkan ke
+// server (cek record, keluar-masuk kalau perlu). Balik nama outfit.
+async function wearOutfitEverywhere(bot, room, pick, idx) {
+  await new Promise((r) => setTimeout(r, 2000)); // kasih waktu avatar kelar masuk room
+  await wearOutfitPick(bot, room, pick, idx);
+  await syncOutfitToServer(bot, room, pick, idx);
+  return pick.name;
+}
+
 // Keluar-masuk room biar HP baca participant record baru (dengan look
 // server yang sudah diupdate). Setelah masuk, pakai lagi outfit yang
 // dipilih (idx). Gagal masuk ditangani watchdog; tidak pernah throw.
@@ -371,35 +399,52 @@ async function wearDefaultOutfit(bot, room) {
   return wearOutfitNumber(bot, room, n);
 }
 
+// Pakai outfit default (berdasarkan nama, XTC) di room ini SAMPAI
+// kelihatan di HP juga (cek record, keluar-masuk kalau perlu).
+// Balik nama outfit kalau berhasil, null kalau gagal.
+async function wearDefaultOutfitEverywhere(bot, room) {
+  const outfits = await listOutfits(bot.client).catch(() => []);
+  const idx = resolveDefaultOutfitIndex(outfits, DEFAULT_OUTFIT_NAME, DEFAULT_OUTFIT_NO);
+  const pick = outfits[idx - 1];
+  if (!pick) { console.log(`⚠️ Outfit default "${DEFAULT_OUTFIT_NAME}" tidak ketemu.`); return null; }
+  await wearOutfitEverywhere(bot, room, pick, idx);
+  return pick.name;
+}
+
 // Jalankan perintah pindah/pulang: balas konfirmasi, pindah bot,
 // umumkan kedatangan kalau room tujuannya room rumah (di room orang
 // lain bot diam saja, cuma nunggu perintah admin). Bot selalu pakai
 // outfit default (berdasarkan nama, XTC) begitu sampai di room tujuan —
-// diam-diam, tanpa ngomong di room orang. Pindah/pulang manual selalu
+// dan HP harus langsung lihat: look akun diset ke outfit tujuan DULU
+// (sebelum masuk), supaya participant record di room tujuan langsung
+// kebawa outfit itu; sesudah masuk record dicek lagi, kalau masih
+// outfit lama bot keluar-masuk sekali. Pindah/pulang manual selalu
 // membatalkan timer pulang otomatis dari kunjungan "gas" (kalau ada).
 async function handleMove(bot, reply, targetId, outfitNo = null, wearDefault = true) {
   clearGasReturn('pindah/pulang manual');
   const home = targetId === HOME_ROOM_ID;
+  // Outfit yang harus dipakai pas sampai (default: XTC berdasarkan nama).
+  let targetPick = null;
+  let targetIdx = null;
+  if (outfitNo || wearDefault) {
+    const outfits = await listOutfits(bot.client).catch(() => []);
+    targetIdx = outfitNo || resolveDefaultOutfitIndex(outfits, DEFAULT_OUTFIT_NAME, DEFAULT_OUTFIT_NO);
+    targetPick = outfits[targetIdx - 1] || null;
+    if (!targetPick) console.log(`⚠️ Outfit no. ${targetIdx} tidak ketemu (cuma ${outfits.length} outfit tersimpan).`);
+  }
   if (bot.rooms.has(targetId) && bot.rooms.size === 1) {
-    if (outfitNo) await wearOutfitNumber(bot, bot.rooms.get(targetId), outfitNo);
-    else if (wearDefault) await wearDefaultOutfit(bot, bot.rooms.get(targetId));
+    if (targetPick) await wearOutfitEverywhere(bot, bot.rooms.get(targetId), targetPick, targetIdx);
     await reply(home ? 'Gue udah di rumah, bos' : 'Gue udah di room itu, bos');
     return;
   }
-  let outfitName = null;
-  if (outfitNo) {
-    const outfits = await listOutfits(bot.client).catch(() => []);
-    outfitName = outfits[outfitNo - 1]?.name || null;
-  }
   await reply(home ? 'Siap bos, gue pulang ke CIMOL GOBLOG...'
     : 'siap bos otw rusuh');
+  // Set look akun ke outfit tujuan SEBELUM masuk — record baru di room
+  // tujuan langsung kebawa outfit itu. Gagal set tidak menggagalkan
+  // pindah (nanti dicek lagi sesudah masuk).
+  if (targetPick) await setAccountLook(bot, targetPick.pids);
   const target = await moveBotToRoom(bot, targetId);
-  if (outfitNo) {
-    const worn = await wearOutfitNumber(bot, target, outfitNo);
-    if (!worn) console.log(`⚠️ Gagal pakai outfit no. ${outfitNo} setelah masuk room ${target.id}.`);
-  } else if (wearDefault) {
-    await wearDefaultOutfit(bot, target);
-  }
+  if (targetPick) await wearOutfitEverywhere(bot, target, targetPick, targetIdx);
   if (target.id === HOME_ROOM_ID) await target.say(`Halo bos! Gue cilok, udah balik ke rumah`);
   console.log(`${home ? '🏠 Bot pulang' : '🚪 Bot pindah'} ke room: ${target.name || targetId} (${target.id})`);
 }
@@ -422,19 +467,14 @@ function clearGasReturn(reason) {
 }
 
 // Ganti outfit berdasarkan nama sampai kelihatan di HP juga (baris chat +
-// update look akun + keluar-masuk room). Dipakai pulang otomatis gas.
-// Balik true kalau look akun terverifikasi.
+// update look akun + cek record, keluar-masuk kalau perlu). Dipakai
+// pulang otomatis gas. Balik true kalau outfit ketemu.
 async function wearOutfitByNameEverywhere(bot, room, outfitName) {
   const outfits = await listOutfits(bot.client).catch(() => []);
   const idx = resolveDefaultOutfitIndex(outfits, outfitName, null);
   if (!idx) { console.log(`🚪 Outfit "${outfitName}" tidak ketemu, bot tetap pakai outfit sekarang.`); return false; }
-  const pick = outfits[idx - 1];
-  await wearOutfitPick(bot, room, pick, idx);
-  const synced = await setAccountLook(bot, pick.pids);
-  await logServerLook(bot, room, 'sesudah ganti outfit (pulang)');
-  if (synced) await rejoinWithOutfit(bot, room.id, idx, pick.name);
-  else console.log('👕 Look akun tidak terverifikasi berubah — bot tidak keluar-masuk room. Cek log di atas.');
-  return synced;
+  await wearOutfitEverywhere(bot, room, outfits[idx - 1], idx);
+  return true;
 }
 
 // "cilok gas room <id>" / "!gas <id>": pindah ke room target pakai XTC,
@@ -806,18 +846,12 @@ async function doOutfit(bot, room, reply, arg) {
     const idx = outfits.indexOf(pick) + 1;
     // 1) Baris *putOnOutfit — PC langsung lihat ganti.
     await wearOutfitPick(bot, room, pick, idx);
-    // 2) Update look akun di server — HP baca look dari server, bukan baris chat.
-    const synced = await setAccountLook(bot, pick.pids);
-    // Cuma diagnosa: participant record di room ini adalah snapshot pas bot
-    // masuk — dia TIDAK berubah walau look akun sudah ganti. Makanya langkah
-    // 4 (keluar-masuk room) yang bikin record baru dengan look baru.
-    await logServerLook(bot, room, 'sesudah ganti outfit');
-    // 3) Balas dulu (masih di room), baru keluar-masuk kalau look AKUN sudah
-    // terverifikasi baru. Jangan nunggu participant record berubah dulu —
-    // dia baru berubah SETELAH bot masuk lagi.
+    // 2) Balas dulu (masih di room), baru sinkronkan ke server — jangan
+    // nunggu participant record berubah dulu, dia baru berubah SETELAH
+    // bot masuk lagi (kalau memang perlu keluar-masuk).
     await reply(`Siap bos, gua ke mode ${pick.name.toLowerCase()}`);
-    if (synced) await rejoinWithOutfit(bot, room.id, idx, pick.name);
-    else console.log('👕 Look akun tidak terverifikasi berubah — bot tidak keluar-masuk room. Cek log di atas.');
+    // 3) Update look akun di server + cek record, keluar-masuk kalau perlu.
+    await syncOutfitToServer(bot, room, pick, idx);
   } catch (e) {
     console.error('outfit gagal:', e.message);
     await reply('⚠️ Ganti outfit gagal, coba lagi sebentar ya.');
@@ -1407,9 +1441,10 @@ async function runBotForever() {
         console.log(`❌ Gagal masuk ${typeof target === 'string' ? target : target.id}: ${error.message}`);
       }
       // Outfit default: setiap masuk room (termasuk room rumah pas
-      // start), bot langsung pakai outfit default (berdasarkan nama, XTC).
+      // start), bot langsung pakai outfit default (berdasarkan nama, XTC)
+      // sampai kelihatan di HP juga.
       for (const room of joined) {
-        await wearDefaultOutfit(bot, room);
+        await wearDefaultOutfitEverywhere(bot, room);
       }
       // Jalur 2 — sapa orang yang SUDAH ada di room pas bot masuk (mereka
       // tidak memicu participantJoin). Cuma di room rumah; di room orang
