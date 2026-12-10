@@ -1311,7 +1311,7 @@ def queue_from_youtube(query, user):
     YT_PENDING[key] = True
     threading.Thread(target=youtube_stream_and_queue,
                      args=(query, user), daemon=True).start()
-    return f"🎵 OTW bosqueee, '{query}' 🎵"
+    return f"OTW bos, '{query}'"
 
 
 # ---- Otak bot: perintah chat ala IMVU ----
@@ -1328,7 +1328,7 @@ def handle_command(user, message):
     arg = parts[1].strip() if len(parts) > 1 else ""
 
     if cmd in ("help", "bantuan", "commands", "menu"):
-        return (f"🎵 {BOT_NAME} — ketik: !play <judul> • !add <judul> • !skip • "
+        return (f"{BOT_NAME} — ketik: !play <judul> • !add <judul> • !skip • "
                 f"!queue • !np • !library • !radio <genre> • !radio off • !help\n"
                 f"!play langsung memutar lagu (motong lagu yang lagi jalan), "
                 f"!add cuma nambah ke antrean. Kalau lagu nggak ada di library, "
@@ -1387,7 +1387,7 @@ def handle_command(user, message):
         if not now_playing:
             return "Lagi nggak ada lagu yang diputar."
         elapsed = int(time.time() - now_started_at)
-        return f"🎵 Now playing: {track_label(now_playing)} ({elapsed//60}:{elapsed%60:02d} jalan)"
+        return f"Now playing: {track_label(now_playing)} ({elapsed//60}:{elapsed%60:02d} jalan)"
 
     if cmd in ("library", "lagu", "list", "lagu2"):
         lines = [f"{i+1}. {track_label(t)} [{t.get('genre','')}]" for i, t in enumerate(LIBRARY)]

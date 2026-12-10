@@ -167,7 +167,7 @@ function parseKickCommand(text) {
 // (persis dulu, kalau tidak ada baru sebagian nama).
 async function doKick(bot, room, reply, targetArg) {
   const target = (targetArg || '').trim();
-  if (!target) { await reply('Siapa yang mau ditendang, bosque? Contoh: cilok tendang Raka'); return; }
+  if (!target) { await reply('Siapa yang mau ditendang, bos? Contoh: cilok tendang Raka'); return; }
   const participants = [...room.participants.values()];
   const nameOf = (p) => p.user?.username || '';
   let pick = null;
@@ -180,21 +180,21 @@ async function doKick(bot, room, reply, targetArg) {
       const partial = participants.filter((p) => nameOf(p).toLowerCase().includes(low));
       if (partial.length === 1) pick = partial[0];
       else if (partial.length > 1) {
-        await reply(`Ada beberapa yang mirip: ${partial.map(nameOf).join(', ')}. Sebutin nama lengkapnya, bosque.`);
+        await reply(`Ada beberapa yang mirip: ${partial.map(nameOf).join(', ')}. Sebutin nama lengkapnya, bos.`);
         return;
       }
     }
   }
-  if (!pick) { await reply(`"${target}" nggak ada di room ini, bosque.`); return; }
+  if (!pick) { await reply(`"${target}" nggak ada di room ini, bos.`); return; }
   const pickName = nameOf(pick) || target;
-  if (String(pick.userId) === String(bot.client.account.id)) { await reply('Eh, gue nggak bisa nendang diri sendiri, bosque 😅'); return; }
-  if (pick.user && isBotAdmin(pick.user)) { await reply(`"${pickName}" itu admin juga, bosque — gue nggak bisa nendang dia.`); return; }
+  if (String(pick.userId) === String(bot.client.account.id)) { await reply('Eh, gue nggak bisa nendang diri sendiri, bos 😅'); return; }
+  if (pick.user && isBotAdmin(pick.user)) { await reply(`"${pickName}" itu admin juga, bos — gue nggak bisa nendang dia.`); return; }
   try {
     await room.boot(pick.userId);
-    await reply(`Siap bosque, "${pickName}" udah gue tendang dari room 🎵`);
+    await reply(`Siap bos, "${pickName}" udah gue tendang dari room`);
   } catch (e) {
     console.error('tendang gagal:', e.message);
-    await reply('⚠️ Gagal nendang, bosque — akun iDenis bukan moderator di room ini. Minta owner room jadiin iDenis moderator dulu, baru gue bisa nendang.');
+    await reply('⚠️ Gagal nendang, bos — akun iDenis bukan moderator di room ini. Minta owner room jadiin iDenis moderator dulu, baru gue bisa nendang.');
   }
 }
 
@@ -202,15 +202,15 @@ async function doKick(bot, room, reply, targetArg) {
 function moveErrorReply(e) {
   const msg = e?.message || '';
   if (/capacity/i.test(msg) || /CHAT_PARTICIPANT-002/.test(msg)) {
-    return '⚠️ Room-nya lagi penuh, bosque — tunggu ada yang keluar dulu, terus coba lagi.';
+    return '⚠️ Room-nya lagi penuh, bos — tunggu ada yang keluar dulu, terus coba lagi.';
   }
   if (/private|denied|forbidden|not allowed/i.test(msg)) {
-    return '⚠️ Room itu private, bosque — owner-nya harus invite akun iDenis dulu.';
+    return '⚠️ Room itu private, bos — owner-nya harus invite akun iDenis dulu.';
   }
   if (/not found|does not exist|missing/i.test(msg)) {
-    return '⚠️ Room-nya nggak ketemu, bosque — cek lagi id/link room-nya.';
+    return '⚠️ Room-nya nggak ketemu, bos — cek lagi id/link room-nya.';
   }
-  return '⚠️ Gagal masuk room itu, bosque — mungkin room-nya private / penuh / id-nya salah. Pastikan akun iDenis udah di-invite ke room itu.';
+  return '⚠️ Gagal masuk room itu, bos — mungkin room-nya private / penuh / id-nya salah. Pastikan akun iDenis udah di-invite ke room itu.';
 }
 
 // Pilih outfit dari daftar berdasarkan nomor ("2") atau sebagian nama
@@ -248,7 +248,7 @@ async function handleMove(bot, reply, targetId, outfitNo = DEFAULT_OUTFIT_NO) {
   const home = targetId === HOME_ROOM_ID;
   if (bot.rooms.has(targetId) && bot.rooms.size === 1) {
     await wearOutfitNumber(bot, bot.rooms.get(targetId), outfitNo);
-    await reply(home ? 'Gue udah di rumah, bosque 🎵' : 'Gue udah di room itu, bosque 🎵');
+    await reply(home ? 'Gue udah di rumah, bos' : 'Gue udah di room itu, bos');
     return;
   }
   let outfitName = null;
@@ -256,14 +256,14 @@ async function handleMove(bot, reply, targetId, outfitNo = DEFAULT_OUTFIT_NO) {
     const outfits = await listOutfits(bot.client).catch(() => []);
     outfitName = outfits[outfitNo - 1]?.name || null;
   }
-  await reply(home ? 'Siap bosque, gue pulang ke CIMOL GOBLOG... 🎵'
+  await reply(home ? 'Siap bos, gue pulang ke CIMOL GOBLOG...'
     : 'siap bos otw rusuh');
   const target = await moveBotToRoom(bot, targetId);
   if (outfitNo && outfitName) {
     const worn = await wearOutfitNumber(bot, target, outfitNo);
     if (!worn) console.log(`⚠️ Gagal pakai outfit no. ${outfitNo} setelah masuk room ${target.id}.`);
   }
-  if (target.id === HOME_ROOM_ID) await target.say(`Halo bosque! Gue cilok, udah balik ke rumah 🎵`);
+  if (target.id === HOME_ROOM_ID) await target.say(`Halo bos! Gue cilok, udah balik ke rumah`);
   console.log(`${home ? '🏠 Bot pulang' : '🚪 Bot pindah'} ke room: ${target.name || targetId} (${target.id})`);
 }
 
@@ -447,7 +447,7 @@ async function doSit(bot, room, reply) {
   try {
     const botCid = bot.client.account.id;
     const seats = await findFreeSeats(bot, room);
-    if (seats.length === 0) { await reply('Maaf bosque, gue nggak nemu kursi kosong di room ini.'); return; }
+    if (seats.length === 0) { await reply('Maaf bos, gue nggak nemu kursi kosong di room ini.'); return; }
     // Coba kursi satu-satu sampai ada yang benar-benar keduduk: kirim
     // SeatAssignment, tunggu sampai data kursi bot sendiri berubah. Satu
     // kursi gagal (diduduki orang / bukan kursi beneran) bukan alasan
@@ -457,7 +457,7 @@ async function doSit(bot, room, reply) {
       await room.session.send(`*msg SeatAssignment 0 ${botCid} ${seat.seatNumber} ${seat.furniId}`);
       if (await waitForSeat(bot, room, true, 5000)) {
         console.log(`🪑 Duduk berhasil: kursi ${seat.seatNumber} di furnitur ${seat.furniId}.`);
-        await reply('Siap bosque, gue udah duduk 🎵');
+        await reply('Siap bos, gue udah duduk');
         return;
       }
       console.log(`🪑 Kursi ${seat.seatNumber} di furnitur ${seat.furniId} tidak berhasil, coba kursi lain.`);
@@ -473,8 +473,8 @@ async function doStand(bot, room, reply) {
   try {
     const botCid = bot.client.account.id;
     await room.session.send(`*msg SeatAssignment 0 ${botCid} 0 0`);
-    if (await waitForSeat(bot, room, false, 5000)) await reply('Siap bosque, gue udah berdiri 🎵');
-    else await reply('Siap bosque, perintah berdirinya udah gue kirim 🎵');
+    if (await waitForSeat(bot, room, false, 5000)) await reply('Siap bos, gue udah berdiri');
+    else await reply('Siap bos, perintah berdirinya udah gue kirim');
   } catch (e) {
     console.error('berdiri gagal:', e.message);
     await reply('⚠️ Perintah berdiri gagal, coba lagi sebentar ya.');
@@ -484,7 +484,7 @@ async function doStand(bot, room, reply) {
 async function doOutfit(bot, room, reply, arg) {
   try {
     const outfits = await listOutfits(bot.client);
-    if (outfits.length === 0) { await reply('Akun bot belum punya outfit tersimpan, bosque. Simpan dulu outfit di akun iDenis lewat aplikasi IMVU.'); return; }
+    if (outfits.length === 0) { await reply('Akun bot belum punya outfit tersimpan, bos. Simpan dulu outfit di akun iDenis lewat aplikasi IMVU.'); return; }
     if (!arg) {
       const list = outfits.map((o, i) => `${i + 1}. ${o.name}`).join('\n');
       await reply(`Outfit gue:\n${list}\nKetik outfit <nama/nomor> buat ganti.`);
@@ -493,7 +493,7 @@ async function doOutfit(bot, room, reply, arg) {
     const pick = pickOutfit(outfits, arg);
     if (!pick) { await reply(`Outfit "${arg}" nggak ketemu. Ketik outfit buat liat daftarnya.`); return; }
     await room.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
-    await reply(`Siap bosque, gue ganti ke outfit "${pick.name}" 🎵`);
+    await reply(`Siap bos, gue ganti ke outfit "${pick.name}"`);
   } catch (e) {
     console.error('outfit gagal:', e.message);
     await reply('⚠️ Ganti outfit gagal, coba lagi sebentar ya.');
@@ -526,7 +526,7 @@ function registerControlCommands(bot) {
   bot.command('room', { ...adminOnly, ...moveSources, description: 'Pindah bot ke room lain: !room <id room / link room> (khusus yang diizinin)', aliases: ['join', 'pindah', 'masuk', 'gas'] }, async (ctx) => {
     try {
       const targetId = parseRoomId((ctx.argText || '').trim());
-      if (!targetId) { await ctx.reply('Kasih id room-nya, bosque. Contoh: !room 297943180-227 atau paste link room-nya.'); return; }
+      if (!targetId) { await ctx.reply('Kasih id room-nya, bos. Contoh: !room 297943180-227 atau paste link room-nya.'); return; }
       await handleMove(ctx.bot, (m) => ctx.reply(m), targetId);
     } catch (e) {
       console.error('!room gagal:', e.message);
@@ -535,7 +535,7 @@ function registerControlCommands(bot) {
   });
   bot.command('pulang', { ...adminOnly, ...moveSources, description: 'Balik bot ke room CIMOL GOBLOG (khusus yang diizinin)', aliases: ['home', 'balik'] }, async (ctx) => {
     try {
-      if (!HOME_ROOM_ID) { await ctx.reply('Room rumah belum disetting, bosque.'); return; }
+      if (!HOME_ROOM_ID) { await ctx.reply('Room rumah belum disetting, bos.'); return; }
       await handleMove(ctx.bot, (m) => ctx.reply(m), HOME_ROOM_ID);
     } catch (e) {
       console.error('!pulang gagal:', e.message);
@@ -550,7 +550,7 @@ function registerControlCommands(bot) {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: santai, panggil semua orang "bosque", sesekali pakai emoji 🎵. PENTING — balas pakai bahasa yang sama dengan yang dipakai orang itu: kalau dia ngomong Bahasa Sunda, jawab pakai Bahasa Sunda; Bahasa Jawa, jawab pakai Bahasa Jawa; Bahasa Indonesia, jawab pakai Bahasa Indonesia; Inggris, jawab pakai Inggris; begitu juga bahasa lain. Jangan paksa jawab pakai Bahasa Indonesia kalau dia ngomong bahasa lain. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit (atau ketik langsung nama outfitnya, misal santai / xtc), !admin, !room <id room> atau "cilok gas room <id room>" (pindah ke room lain), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
+const AI_SYSTEM_PROMPT = `Kamu cilok, asisten AI gaul di room IMVU "CIMOL GOBLOG". Gaya bahasa: santai, panggil semua orang "bos". PENTING — balas pakai bahasa yang sama dengan yang dipakai orang itu: kalau dia ngomong Bahasa Sunda, jawab pakai Bahasa Sunda; Bahasa Jawa, jawab pakai Bahasa Jawa; Bahasa Indonesia, jawab pakai Bahasa Indonesia; Inggris, jawab pakai Inggris; begitu juga bahasa lain. Jangan paksa jawab pakai Bahasa Indonesia kalau dia ngomong bahasa lain. Kamu yang muterin musik di room ini. Perintah musik: !play <judul> (langsung diputar), !add (masuk antrean), !skip, !queue, !np, !library, !radio <genre> (misal dangdut koplo), !yt <judul> (cari di YouTube), !help. Perintah kendali avatar (cuma buat yang diizinin, default iCil): !duduk, !berdiri, !outfit (atau ketik langsung nama outfitnya, misal santai / xtc), !admin, !room <id room> atau "cilok gas room <id room>" (pindah ke room lain), !pulang atau "cilok pulang" (balik ke CIMOL GOBLOG). Di room orang lain kamu diam saja, cuma nunggu perintah admin — jangan nyapa orang yang masuk. Jawab singkat, maksimal 2 kalimat, jangan bertele-tele. PENTING: jangan pernah menutup jawaban dengan ajakan dengerin lagu atau suruhan ketik !play — kecuali user memang lagi nanya soal lagu/musik. Jawab saja pertanyaannya secara natural, tanpa CTA, tanpa kalimat "tinggal ketik !play". Jangan ngaku sebagai AI buatan perusahaan lain; kamu cilok.`;
 
 const aiHistory = []; // giliran terakhir (maks 10), biar nyambung
 let lastAiReplyAt = 0;
@@ -594,24 +594,24 @@ function fallbackReply(text, username) {
   const t = text.toLowerCase();
   // Bahasa Sunda: balas pakai Bahasa Sunda.
   if (/\b(punten|sampurasun|kumaha|hatur nuhun|nuhun|wilujeng|damang|maneh|aing|teu|abdi)\b/.test(t)) {
-    if (/\b(hatur nuhun|nuhun)\b/.test(t)) return `Sami-sami bosque ${username}! 🎵`;
-    if (/\b(sampurasun|punten|wilujeng)\b/.test(t)) return `Sampurasun bosque ${username}! 👋 Aya nu tiasa dibantos?`;
-    if (/\b(kumaha|damang)\b/.test(t)) return `Alhamdulillah sae, bosque ${username}! Kumaha damang? 🎵`;
-    return `Siap bosque ${username}, aya deui nu tiasa dibantos?`;
+    if (/\b(hatur nuhun|nuhun)\b/.test(t)) return `Sami-sami bos ${username}!`;
+    if (/\b(sampurasun|punten|wilujeng)\b/.test(t)) return `Sampurasun bos ${username}! 👋 Aya nu tiasa dibantos?`;
+    if (/\b(kumaha|damang)\b/.test(t)) return `Alhamdulillah sae, bos ${username}! Kumaha damang?`;
+    return `Siap bos ${username}, aya deui nu tiasa dibantos?`;
   }
   // Bahasa Jawa: balas pakai Bahasa Jawa.
   if (/\b(sugeng|pripun|monggo|matur nuwun|nuwun|kulo|sampeyan|piye|opo)\b/.test(t)) {
-    if (/\b(matur nuwun|nuwun)\b/.test(t)) return `Sami-sami bosque ${username}! 🎵`;
-    if (/\b(sugeng|monggo)\b/.test(t)) return `Sugeng rawuh bosque ${username}! 👋 Ana sing bisa dibantu?`;
-    if (/\b(pripun|piye)\b/.test(t)) return `Alhamdulillah sae, bosque ${username}! Pripun kabare? 🎵`;
-    return `Siap bosque ${username}, ana maneh sing bisa dibantu?`;
+    if (/\b(matur nuwun|nuwun)\b/.test(t)) return `Sami-sami bos ${username}!`;
+    if (/\b(sugeng|monggo)\b/.test(t)) return `Sugeng rawuh bos ${username}! 👋 Ana sing bisa dibantu?`;
+    if (/\b(pripun|piye)\b/.test(t)) return `Alhamdulillah sae, bos ${username}! Pripun kabare?`;
+    return `Siap bos ${username}, ana maneh sing bisa dibantu?`;
   }
-  if (/\b(halo|hai|hi|hello|pagi|siang|sore|malam)\b/.test(t)) return `Halo bosque ${username}! 👋 Ada yang bisa gue bantu?`;
-  if (t.includes('lagu') || t.includes('musik') || t.includes('putar') || t.includes('play')) return `Siap bosque, lagu apa yang mau diputer?`;
-  if (t.includes('help') || t.includes('bantu') || t.includes('perintah')) return `Perintahnya ada di !help, bosque.`;
-  if (t.includes('makasih') || t.includes('terima kasih') || t.includes('thanks')) return `Sama-sama bosque! 🎵`;
-  if (t.includes('kamu siapa') || t.includes('siapa kamu')) return `Gue cilok, asisten + DJ room ini, bosque.`;
-  return `Siap bosque ${username}! Ada lagi yang bisa gue bantu?`;
+  if (/\b(halo|hai|hi|hello|pagi|siang|sore|malam)\b/.test(t)) return `Halo bos ${username}! 👋 Ada yang bisa gue bantu?`;
+  if (t.includes('lagu') || t.includes('musik') || t.includes('putar') || t.includes('play')) return `Siap bos, lagu apa yang mau diputer?`;
+  if (t.includes('help') || t.includes('bantu') || t.includes('perintah')) return `Perintahnya ada di !help, bos.`;
+  if (t.includes('makasih') || t.includes('terima kasih') || t.includes('thanks')) return `Sama-sama bos!`;
+  if (t.includes('kamu siapa') || t.includes('siapa kamu')) return `Gue cilok, asisten + DJ room ini, bos.`;
+  return `Siap bos ${username}! Ada lagi yang bisa gue bantu?`;
 }
 
 function isChatForBot(text, message) {
@@ -819,10 +819,10 @@ const greetingInFlight = new Set();
 // Sapaan diputar bergantian — IMVU bisa mengabaikan pesan yang
 // persis sama berulang-ulang, jadi tiap sapaan beda kalimatnya.
 const GREETINGS = [
-  (name) => `Welcome bosque ${name} enjoy in room 🎵`,
-  (name) => `Welcome bosque ${name}, selamat datang di room! 🎵`,
-  (name) => `Halo bosque ${name}, enjoy in room ya! 🎵`,
-  (name) => `Welcome ${name}! Enjoy the music bosque 🎵`,
+  (name) => `Welcome bos ${name} enjoy in room`,
+  (name) => `Welcome bos ${name}, selamat datang di room!`,
+  (name) => `Halo bos ${name}, enjoy in room ya!`,
+  (name) => `Welcome ${name}! Enjoy the music bos`,
 ];
 let greetIndex = 0;
 // Id room bentuk pendek (123456-7) dari id apa pun (id pendek / URL).
@@ -925,16 +925,16 @@ async function runBotForever() {
           const move = parseMoveCommand(text);
           if (move) {
             if (!isBotAdmin(message.author)) {
-              await message.reply('Maaf bosque, perintah itu cuma buat yang diizinin.').catch(() => {});
+              await message.reply('Maaf bos, perintah itu cuma buat yang diizinin.').catch(() => {});
               return;
             }
             try {
               if (move.type === 'room-noid') {
-                await message.reply('Kasih id room-nya, bosque. Contoh: cilok masuk room 297943180-227');
+                await message.reply('Kasih id room-nya, bos. Contoh: cilok masuk room 297943180-227');
                 return;
               }
               if (move.type === 'home') {
-                if (!HOME_ROOM_ID) { await message.reply('Room rumah belum disetting, bosque.'); return; }
+                if (!HOME_ROOM_ID) { await message.reply('Room rumah belum disetting, bos.'); return; }
                 await handleMove(bot, (m) => message.reply(m), HOME_ROOM_ID);
                 return;
               }
@@ -976,7 +976,7 @@ async function runBotForever() {
           const kick = parseKickCommand(text);
           if (kick && message.source?.type === 'room') {
             if (!isBotAdmin(message.author)) {
-              await message.reply('Maaf bosque, perintah itu cuma buat yang diizinin.').catch(() => {});
+              await message.reply('Maaf bos, perintah itu cuma buat yang diizinin.').catch(() => {});
               return;
             }
             await doKick(bot, message.source, (m) => message.reply(m), kick.target);
@@ -996,7 +996,7 @@ async function runBotForever() {
       });
 
       // Jalur 1 — event: sapa orang yang masuk room, persis gaya yang
-      // user minta: "Welcome bosque <nama> enjoy in room"
+      // user minta: "Welcome bos <nama> enjoy in room"
       bot.on('participantJoin', async (participant, room) => {
         if (await greet(room, participant)) markGreeted(room, participant);
       });
@@ -1010,7 +1010,7 @@ async function runBotForever() {
       bot.on('booted', (room, by) => console.log(`! Di-boot dari ${room.name} oleh ${by} (nyoba balik...)`));
       bot.on('denied', (ctx) => {
         console.log(`  ${ctx.author.username} tidak boleh menjalankan ${PREFIX}${ctx.command}`);
-        ctx.whisper(`Maaf bosque, perintah ${PREFIX}${ctx.command} cuma buat yang diizinin.`).catch(() => {});
+        ctx.whisper(`Maaf bos, perintah ${PREFIX}${ctx.command} cuma buat yang diizinin.`).catch(() => {});
       });
       bot.on('error', (error, source) => console.error(`error${source ? ` di ${source.name}` : ''}:`, error.message));
 

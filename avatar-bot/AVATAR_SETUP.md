@@ -93,7 +93,7 @@ Yang boleh merintah bot diatur di variable **`BOT_ADMINS`** (username
 ATAU cid IMVU, pisah koma — contoh: `iCil,temanlo`). Default-nya `iCil`.
 Perintah musik di atas tetap bisa dipakai semua orang; yang di bawah
 ini cuma jalan buat yang ada di daftar. Orang lain yang coba bakal
-dibisikin: "Maaf bosque, perintah itu cuma buat yang diizinin."
+dibisikin: "Maaf bos, perintah itu cuma buat yang diizinin."
 
 ```
 !duduk            duduk di kursi kosong di room
@@ -160,7 +160,7 @@ Catatan:
   `HOME_ROOM_ID`).
 - **Di room orang lain bot diam saja**: tidak menyapa orang yang masuk
   dan tidak mengumumkan kedatangan — cuma nunggu perintah admin
-  (musik, duduk, pulang, dll.). Sapaan "Welcome bosque..." cuma jalan
+  (musik, duduk, pulang, dll.). Sapaan "Welcome bos..." cuma jalan
   di room rumah (CIMOL GOBLOG).
 - Nambah orang ke daftar: ubah `BOT_ADMINS` di Variables Railway
   (service imvu-avatar-bot) lalu deploy ulang service itu.
