@@ -35,6 +35,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -776,7 +777,14 @@ def youtube_search(query, need_url=True):
         buat client tertentu doang, jadi nyoba satu-satu itu buang waktu.
         Setiap kandidat DIVERIFIKASI dulu (bisa dibuka atau tidak) —
         soalnya ada link yang 'ketemu' tapi ternyata mati pas dibuka
-        ffmpeg, dan itu bikin lagu diam-diam tidak terputar."""
+        ffmpeg, dan itu bikin lagu diam-diam tidak terputar.
+        Link dari yt-dlp HARUS diutamakan: cuma yt-dlp yang memecahkan
+        parameter `n` (throttling) di URL googlevideo. Link mentah dari
+        Innertube lolos cek 1KB (_url_ok) tapi sering ditolak ffmpeg
+        dengan 403 pas streaming penuh — itu yang bikin lagu 'GEN Z
+        STADIUM BREAKBEAT' loncat padahal link yt-dlp-nya ketemu 2 detik
+        kemudian. Jadi link non-yt-dlp cuma dipakai kalau semua jalur
+        yt-dlp sudah selesai tanpa hasil, atau setelah nunggu 6 detik."""
         attempts = [
             ("ytdlp", lambda: youtube_audio_url(vid)),
             ("ytdlp-ios", lambda: youtube_audio_url(vid, "ios")),
@@ -785,7 +793,9 @@ def youtube_search(query, need_url=True):
             ("innertube-android", lambda: innertube_audio_url(vid, "ANDROID", "20.10.38")),
             ("cobalt", lambda: cobalt_audio_url(vid)),
         ]
+        ytdlp_names = {"ytdlp", "ytdlp-ios", "ytdlp-tv", "ytdlp-android"}
         found_url = {}
+        done = set()
 
         def _try(name, fn):
             try:
@@ -795,12 +805,16 @@ def youtube_search(query, need_url=True):
                     print(f"   URL audio ketemu lewat {name}")
             except Exception as e:
                 print(f"   URL audio {name} gagal: {e}")
+            finally:
+                done.add(name)
 
         threads = [threading.Thread(target=_try, args=(n, f), daemon=True)
                    for n, f in attempts]
         for th in threads:
             th.start()
         tried = set()
+        fallback_url = ""
+        fallback_since = None
         deadline = time.time() + 40
         while time.time() < deadline:
             for name, u in list(found_url.items()):
@@ -808,9 +822,23 @@ def youtube_search(query, need_url=True):
                     continue
                 tried.add(name)
                 if _url_ok(u):
-                    return u
-                print(f"   URL audio {name} ditolak server (nggak bisa dibuka), coba jalur lain")
+                    if name in ytdlp_names:
+                        return u
+                    if not fallback_url:
+                        fallback_url = u
+                        fallback_since = time.time()
+                    print(f"   URL audio {name} lolos cek, tunggu jalur yt-dlp dulu")
+                else:
+                    print(f"   URL audio {name} ditolak server (nggak bisa dibuka), coba jalur lain")
+            # Semua jalur yt-dlp selesai dan ada link cadangan: pakai itu.
+            if ytdlp_names <= done and fallback_url:
+                return fallback_url
+            # Link cadangan sudah nunggu 6 detik tanpa link yt-dlp: pakai itu.
+            if fallback_url and fallback_since and time.time() - fallback_since > 6:
+                return fallback_url
             time.sleep(0.2)
+        if fallback_url:
+            return fallback_url
         print(f"   URL audio: semua {len(attempts)} jalur kosong buat {vid} "
               f"(YouTube minta login dari IP server ini)")
         return ""
@@ -921,15 +949,47 @@ def _dl_lock(vid):
         return _DL_LOCKS.setdefault(vid, threading.Lock())
 
 
-def download_youtube_mp3(vid):
+def download_youtube_mp3(vid, allow_temp=False):
     """Download audio YouTube jadi music/yt-<vid>.mp3 (pakai yt-dlp +
     ffmpeg, sama seperti !play dari YouTube). Balik path-nya kalau
-    berhasil, None kalau gagal. Kalau file sudah ada, langsung dipakai."""
+    berhasil, None kalau gagal. Kalau file sudah ada, langsung dipakai.
+    allow_temp=True: kalau volume penuh (No space left), download ke
+    disk sementara (ephemeral, di luar volume) supaya lagu yang diminta
+    tetap bisa bunyi — file sementara TIDAK masuk library dan harus
+    dihapus pemanggil setelah diputar."""
     with _dl_lock(vid):
-        return _download_youtube_mp3_inner(vid)
+        return _download_youtube_mp3_inner(vid, allow_temp)
 
 
-def _download_youtube_mp3_inner(vid):
+def _download_youtube_mp3_temp(vid):
+    """Download MP3 ke disk sementara (tempfile, di luar volume) kalau
+    volume penuh. Balik path absolut, atau None kalau gagal. File
+    sementara tidak masuk library."""
+    tmpdir = tempfile.mkdtemp(prefix="cilok-dl-")
+    print(f"   💾 Volume penuh, download sementara ke disk ephemeral ...")
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"] + YTDLP_COOKIES + YTDLP_EJS + _ytdlp_plugin_args() + [
+           "-f", "bestaudio", "--extract-audio",
+           "--audio-format", "mp3", "--audio-quality", "128K",
+           "-o", os.path.join(tmpdir, f"yt-{vid}.%(ext)s"),
+           f"https://www.youtube.com/watch?v={vid}"]
+    if FFMPEG_EXE:
+        cmd += ["--ffmpeg-location", FFMPEG_EXE]
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300)
+    except subprocess.CalledProcessError as e:
+        lines = [l.strip() for l in (e.stderr or "").splitlines() if l.strip()]
+        err = [l for l in lines if "ERROR" in l or "Sign in" in l][:2]
+        print(f"   ❌ Download sementara '{vid}' gagal: {' | '.join(err)[:200]}")
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        return None
+    path = os.path.join(tmpdir, f"yt-{vid}.mp3")
+    if os.path.exists(path) and os.path.getsize(path) > 1024:
+        return path
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    return None
+
+
+def _download_youtube_mp3_inner(vid, allow_temp=False):
     fname = f"yt-{vid}.mp3"
     path = os.path.join(MUSIC_DIR, fname)
     if os.path.exists(path):
@@ -960,7 +1020,10 @@ def _download_youtube_mp3_inner(vid):
         for l in lines[-2:]:
             if l not in err:
                 err.append(l)
-        raise RuntimeError("yt-dlp gagal: " + (" | ".join(err)[:300] if err else f"exit {e.returncode}"))
+        err_text = "yt-dlp gagal: " + (" | ".join(err)[:300] if err else f"exit {e.returncode}")
+        if allow_temp and ("No space left on device" in err_text or "Errno 28" in err_text):
+            return _download_youtube_mp3_temp(vid)
+        raise RuntimeError(err_text)
     return path if os.path.exists(path) else None
 
 
@@ -1167,15 +1230,23 @@ def youtube_download_and_queue(query, user):
         path = os.path.join(MUSIC_DIR, fname)
         if not os.path.exists(path):
             print(f"🔍 YouTube: download '{title}' ...")
-            download_youtube_mp3(vid)
+            path = download_youtube_mp3(vid, allow_temp=True)
+            if not path:
+                print(f"❌ YouTube: '{title}' gagal download.")
+                return
             print(f"✅ YouTube: '{title}' selesai download.")
+        # File sementara (volume penuh) diputar sekali saja, tidak masuk
+        # library — file-nya hilang saat redeploy.
+        is_temp = os.path.isabs(path)
         track = {"title": title, "artist": "YouTube", "genre": "youtube",
-                 "file": fname, "bitrate_kbps": 128,
+                 "file": path if is_temp else fname, "bitrate_kbps": 128,
                  "url": f"https://www.youtube.com/watch?v={vid}"}
         with state_lock:
-            added = not any(t.get("file") == fname for t in LIBRARY)
-            if added:
-                LIBRARY.append(track)
+            added = False
+            if not is_temp:
+                added = not any(t.get("file") == fname for t in LIBRARY)
+                if added:
+                    LIBRARY.append(track)
             song_queue.insert(0, track)
         if added:
             save_library()
@@ -1437,7 +1508,9 @@ def play_track(t):
     if is_stream:
         src = t["stream_url"]
     elif t.get("file"):
-        src = os.path.join(MUSIC_DIR, t["file"])
+        # File bisa berupa nama di MUSIC_DIR atau path absolut (download
+        # sementara saat volume penuh).
+        src = t["file"] if os.path.isabs(t["file"]) else os.path.join(MUSIC_DIR, t["file"])
         if not os.path.exists(src):
             return
     else:
@@ -1536,6 +1609,63 @@ def play_track(t):
     return sent
 
 
+def _cleanup_temp_track(t):
+    """Hapus file MP3 sementara (download saat volume penuh) setelah
+    diputar. File library biasa tidak disentuh."""
+    f = t.get("file") or ""
+    if os.path.isabs(f) and f.startswith(tempfile.gettempdir() + os.sep):
+        try:
+            os.remove(f)
+            os.rmdir(os.path.dirname(f))
+        except OSError:
+            pass
+
+
+def _recover_stream_track(t):
+    """Pulihkan lagu stream yang gagal bunyi (0 byte): coba link audio
+    segar sekali, lalu download MP3-nya dan putar langsung. Balik jumlah
+    byte yang berhasil dikirim (0 kalau semua jalur gagal)."""
+    query = t.get("query") or ""
+    vid = t.get("vid") or ""
+    # 1) Link segar: buang cache lama (link-nya yang mati) lalu cari ulang.
+    if query:
+        try:
+            YT_CACHE.pop(_clean_search_query(query).lower(), None)
+        except Exception:
+            pass
+        try:
+            found = youtube_search(query)
+        except Exception as e:
+            print(f"   ⚠️ Cari ulang '{query}' gagal: {e}")
+            found = None
+        if found:
+            _vid, _title, _dur, url = found
+            if url and url != t.get("stream_url"):
+                print(f"   🔄 Stream mati, coba link segar: '{t['title']}'")
+                t["stream_url"] = url
+                sent = play_track(t) or 0
+                if sent > 0:
+                    return sent
+    # 2) Download MP3-nya (ke disk sementara kalau volume penuh) lalu putar.
+    if vid:
+        print(f"   ⬇️ Stream tetap mati, download MP3-nya dulu: '{t['title']}'")
+        try:
+            path = download_youtube_mp3(vid, allow_temp=True)
+        except Exception as e:
+            print(f"   ❌ Download pemulihan '{t['title']}' gagal: {e}")
+            path = None
+        if path and os.path.exists(path):
+            file_track = dict(t)
+            file_track.pop("stream_url", None)
+            file_track["file"] = path if os.path.isabs(path) else os.path.basename(path)
+            sent = play_track(file_track) or 0
+            _cleanup_temp_track(file_track)
+            if sent > 0:
+                return sent
+    print(f"   ❌ '{t['title']}' tidak bisa diputar lewat jalur apa pun, lanjut ke lagu berikut.")
+    return 0
+
+
 def producer_loop():
     while not stop_event.is_set():
         try:
@@ -1547,25 +1677,22 @@ def producer_loop():
                 time.sleep(1)
                 continue
             play_sent = play_track(nxt) or 0
+            if play_sent == 0 and nxt.get("stream_url") and nxt.get("query"):
+                # Stream mati (0 byte, misal 403) — JANGAN loncat ke lagu
+                # berikut. Lagu yang diminta harus tetap bunyi: coba link
+                # segar, lalu download MP3-nya dan putar langsung. Baru
+                # pindah kalau semuanya beneran gagal.
+                play_sent = _recover_stream_track(nxt) or 0
+            _cleanup_temp_track(nxt)
             with state_lock:
                 history.append(nxt)
                 if len(history) > 20:
                     history.pop(0)
             if play_sent == 0:
-                # Lagu tidak menghasilkan suara sama sekali (file MP3-nya
-                # belum ada / stream mati): jangan putar-putar deck dengan
-                # kecepatan penuh — tunggu sebentar supaya file sempat
-                # ke-download (retry 5 menit di ensure_demo_songs).
+                # Lagu tidak menghasilkan suara sama sekali dan semua
+                # jalur pemulihan gagal — tunggu sebentar supaya tidak
+                # putar-putar deck dengan kecepatan penuh.
                 time.sleep(5)
-            if nxt.get("stream_url") and play_sent == 0 and nxt.get("query"):
-                # Link stream-nya ternyata mati (ffmpeg 0 byte) — jangan
-                # diam-diam loncat ke lagu berikut; download MP3-nya lalu
-                # putar, jadi lagu yang diminta tetap bunyi, cuma telat
-                # sedikit (~20-60 detik).
-                print(f"   ⬇️ Stream gagal, download MP3-nya dulu: '{nxt['title']}'")
-                threading.Thread(target=youtube_download_and_queue,
-                                 args=(nxt["query"], nxt.get("user") or "Guest"),
-                                 daemon=True).start()
         except Exception as e:
             # Satu lagu/track yang rusak tidak boleh membunuh producer:
             # dulu satu exception di sini mematikan thread producer
