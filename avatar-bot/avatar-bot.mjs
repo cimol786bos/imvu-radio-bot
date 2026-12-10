@@ -228,6 +228,12 @@ const currentOutfitByRoom = new Map();
 
 // URL look server untuk daftar product id, seperti yang ditulis API:
 // https://api.imvu.com/look/<pid>%2C<pid>...
+// Dua daftar product id sama isinya (urutannya boleh beda).
+function samePidSet(a, b) {
+  const byNum = (x, y) => Number(x) - Number(y);
+  return [...a].sort(byNum).join(',') === [...b].sort(byNum).join(',');
+}
+
 function lookUrlFor(pids) {
   return `https://api.imvu.com/look/${pids.join('%2C')}`;
 }
@@ -236,7 +242,9 @@ function lookUrlFor(pids) {
 // + catat sebagai outfit yang sedang dipakai di room ini.
 async function wearOutfitPick(bot, room, pick, idx) {
   await room.session.send(`*putOnOutfit ${pick.pids.join(' ')}`);
-  currentOutfitByRoom.set(room.id, { name: pick.name, pids: [...pick.pids], idx: idx || null });
+  // Kunci pakai shortRoomId: room.id bisa beda bentuk di tiap event
+  // (URL lengkap vs id polos), sedangkan shortRoomId selalu '297943180-227'.
+  currentOutfitByRoom.set(shortRoomId(room.id), { name: pick.name, pids: [...pick.pids], idx: idx || null });
   console.log(`👕 Bot ganti ke outfit "${pick.name}" di room ${room.name || room.id}`);
 }
 
@@ -266,10 +274,13 @@ async function setAccountLook(bot, pids) {
     }
     const after = await bot.client.resource(avatarUrl, Avatar, { force: true }).catch(() => null);
     console.log(`👕 Look akun sesudah update: ${after?.lookUrl || '-'}`);
-    // Bandingkan daftar product id-nya, bukan string URL-nya: API balas
-    // look_url pakai koma (look/1,2,3), sedangkan want pakai %2C.
-    const afterIds = decodeURIComponent((after?.lookUrl || '').split('/look/')[1] || '').split(',').filter(Boolean).join(',');
-    return afterIds === pids.join(',');
+    // Bandingkan sebagai HIMPUNAN product id, bukan string URL mentah:
+    // API balas look_url pakai koma, want pakai %2C, dan server menyimpan
+    // urutannya sendiri — isinya sama tapi urutannya bisa beda.
+    const afterIds = decodeURIComponent((after?.lookUrl || '').split('/look/')[1] || '').split(',').filter(Boolean);
+    const same = samePidSet(afterIds, pids);
+    if (!same) console.log(`👕 Look akun TIDAK sama: mau [${[...pids].sort((a, b) => Number(a) - Number(b)).join(',')}] tapi server [${[...afterIds].sort((a, b) => Number(a) - Number(b)).join(',')}]`);
+    return same;
   } catch (e) {
     console.log(`👕 Update look akun gagal: ${e.message}`);
     return false;
@@ -300,6 +311,9 @@ async function rejoinWithOutfit(bot, roomId, idx, name) {
     await bot.leave(roomId);
     const fresh = await joinRoomFresh(bot, roomId, 3);
     await wearOutfitNumber(bot, fresh, idx);
+    // Cek participant record yang BARU (dibuat pas masuk lagi) — ini yang
+    // dibaca HP. Kalau ini sudah outfit baru, HP seharusnya lihat.
+    await logServerLook(bot, fresh, 'sesudah keluar-masuk room');
     console.log(`👕 Bot balik ke room ${fresh.name || roomId} pakai outfit "${name}" (HP seharusnya lihat sekarang).`);
     return true;
   } catch (e) {
@@ -586,11 +600,16 @@ async function doOutfit(bot, room, reply, arg) {
     await wearOutfitPick(bot, room, pick, idx);
     // 2) Update look akun di server — HP baca look dari server, bukan baris chat.
     const synced = await setAccountLook(bot, pick.pids);
+    // Cuma diagnosa: participant record di room ini adalah snapshot pas bot
+    // masuk — dia TIDAK berubah walau look akun sudah ganti. Makanya langkah
+    // 4 (keluar-masuk room) yang bikin record baru dengan look baru.
     await logServerLook(bot, room, 'sesudah ganti outfit');
-    // 3) Balas dulu (masih di room), baru keluar-masuk kalau look server sudah baru.
+    // 3) Balas dulu (masih di room), baru keluar-masuk kalau look AKUN sudah
+    // terverifikasi baru. Jangan nunggu participant record berubah dulu —
+    // dia baru berubah SETELAH bot masuk lagi.
     await reply(`Siap bos, gue ganti ke outfit "${pick.name}"`);
     if (synced) await rejoinWithOutfit(bot, room.id, idx, pick.name);
-    else console.log('👕 Look server belum berubah — HP kemungkinan masih lihat outfit lama. Cek log di atas.');
+    else console.log('👕 Look akun tidak terverifikasi berubah — bot tidak keluar-masuk room. Cek log di atas.');
   } catch (e) {
     console.error('outfit gagal:', e.message);
     await reply('⚠️ Ganti outfit gagal, coba lagi sebentar ya.');
@@ -867,6 +886,15 @@ if (process.argv.includes('--test')) {
     const got = lookUrlFor(pids);
     console.log(`  [${pids.join(',')}] -> ${got} ${got === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
   }
+  // Tes banding himpunan product id (urutan boleh beda, isi harus sama).
+  for (const [a, b, expect] of [
+    [['3', '1', '2'], ['1', '2', '3'], true],
+    [['1', '2'], ['1', '2', '3'], false],
+    [['1', '2', '3'], ['1', '2'], false],
+  ]) {
+    const got = samePidSet(a, b);
+    console.log(`  samePidSet([${a}], [${b}]) = ${got} ${got === expect ? '✅' : '❌ (harusnya ' + expect + ')'}`);
+  }
   // Tes nama outfit polos ("santai" / "xtc", tanpa kata "outfit"):
   // parsing bentuknya + cocokin ke daftar outfit (seperti dispatcher).
   console.log('\n--- Tes nama outfit polos ---');
@@ -1112,7 +1140,7 @@ async function runBotForever() {
         console.log(`↻ Balik lagi ke room: ${room.name}`);
         // Balik pakai outfit yang terakhir dipilih di room ini (kalau ada),
         // kalau tidak ada baru outfit default no. 1.
-        const cur = currentOutfitByRoom.get(room.id);
+        const cur = currentOutfitByRoom.get(shortRoomId(room.id));
         await wearOutfitNumber(bot, room, cur?.idx || DEFAULT_OUTFIT_NO);
       });
       bot.on('roomLeave', (room, reason) => console.log(`- Keluar dari ${room.name}: ${reason} (nyoba balik...)`));
