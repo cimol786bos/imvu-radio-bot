@@ -48,10 +48,71 @@ import { Client, Avatar, ChatParticipant } from '@imvu/client';
 const RADIO_URL = (process.env.RADIO_URL || 'http://localhost:8000').replace(/\/$/, '');
 const PREFIX = process.env.BOT_PREFIX || '!';
 const BOT_NAME = process.env.BOT_NAME || 'cilok';
+// Auth service (peta room -> radio pembeli). Default alamat publik Cimol Radio.
+const AUTH_BASE = (process.env.AUTH_URL || 'https://cimolgoblog.duckdns.org').replace(/\/$/, '');
+
+// Peta room -> radio pembeli: { roomIdPendek: { username, port } }.
+// Diambil dari GET /api/auth/room-map (room milik akun berbayar yang
+// radionya sudah dipesan). Di-cache 5 menit; kalau gagal dimuat, bot
+// tetap jalan pakai radio utama.
+let roomRadioMap = {};
+let roomMapAt = 0;
+const ROOM_MAP_TTL_MS = 5 * 60 * 1000;
+async function refreshRoomMap(force) {
+  const now = Date.now();
+  if (!force && roomMapAt && (now - roomMapAt) < ROOM_MAP_TTL_MS) return roomRadioMap;
+  try {
+    const res = await fetch(`${AUTH_BASE}/api/auth/room-map`, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`room-map HTTP ${res.status}`);
+    const data = await res.json();
+    const rooms = (data && data.rooms) || {};
+    const map = {};
+    for (const [rid, info] of Object.entries(rooms)) {
+      const key = shortRoomId(rid);
+      if (info && info.username && info.port) map[key] = { username: info.username, port: Number(info.port) };
+    }
+    roomRadioMap = map;
+    roomMapAt = now;
+  } catch (e) {
+    console.error('room-map gagal dimuat:', e.message, '(pakai peta lama / radio utama)');
+  }
+  return roomRadioMap;
+}
+// Radio yang dipakai buat satu room: radio pembeli kalau room itu milik
+// akun berbayar (ada di room-map), kalau bukan ya radio utama.
+function radioBaseForRoom(roomId) {
+  if (!roomId) return RADIO_URL;
+  const hit = roomRadioMap[shortRoomId(roomId)];
+  if (hit && hit.port) return `http://127.0.0.1:${hit.port}`;
+  return RADIO_URL;
+}
+// Ambil id room dari context perintah (cuma kalau perintahnya dari room;
+// DM/whisper tidak punya room -> null -> radio utama).
+function roomIdFromCtx(ctx) {
+  try {
+    if (ctx && ctx.source && ctx.source.type === 'room' && ctx.source.id) {
+      return ctx.source.id;
+    }
+  } catch (e) {}
+  return null;
+}
 
 // Teruskan satu perintah chat ke otak bot di radio server, kembalikan balasannya.
-async function radioChat(user, message) {
-  const res = await fetch(`${RADIO_URL}/api/chat`, {
+// roomId (opsional): kalau room itu milik pembeli, perintah diteruskan ke
+// radio pembeli itu; kalau tidak, ke radio utama (RADIO_URL).
+async function radioChat(user, message, roomId) {
+  if (roomId) {
+    if (!roomMapAt) {
+      // Pertama kali: tunggu peta dimuat supaya perintah pertama sudah
+      // ke radio yang benar.
+      await refreshRoomMap(true);
+    } else {
+      // Sesudahnya: segarkan di background, jangan blokir perintah.
+      refreshRoomMap(false).catch(() => {});
+    }
+  }
+  const base = radioBaseForRoom(roomId);
+  const res = await fetch(`${base}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ user, message }),
@@ -1022,6 +1083,26 @@ if (process.argv.includes('--test')) {
   }
   console.log('\n✅ Mode tes selesai — semua perintah diteruskan ke radio server dan dibalas.');
 
+  // Tes routing per-room: radio pembeli vs radio utama.
+  console.log('\n--- Tes routing per-room (room-map) ---');
+  const assertEq = (label, got, want) => {
+    const ok = got === want;
+    console.log(`${ok ? '✅' : '❌'} ${label}: ${got}${ok ? '' : ` (harusnya ${want})`}`);
+    if (!ok) process.exit(1);
+  };
+  // Peta palsu (seolah-olah dari /api/auth/room-map).
+  roomRadioMap = { '128205486-753': { username: 'testbuyer', port: 8101 } };
+  roomMapAt = Date.now();
+  assertEq('room pembeli -> radio sendiri', radioBaseForRoom('128205486-753'), 'http://127.0.0.1:8101');
+  assertEq('room rumah -> radio utama', radioBaseForRoom('297943180-227'), RADIO_URL);
+  assertEq('room tak dikenal -> radio utama', radioBaseForRoom('999999999-1'), RADIO_URL);
+  assertEq('tanpa room (DM/tes) -> radio utama', radioBaseForRoom(null), RADIO_URL);
+  assertEq('roomId dari ctx room', roomIdFromCtx({ source: { type: 'room', id: '128205486-753' } }), '128205486-753');
+  assertEq('roomId dari ctx DM -> null', roomIdFromCtx({ source: { type: 'conversation', id: 'abc' } }), null);
+  // Peta asli dari auth service (live, best-effort).
+  await refreshRoomMap(true);
+  console.log(`   room-map live: ${Object.keys(roomRadioMap).length} room terpetakan`);
+
   // Tes ngobrol bebas (tanpa login IMVU).
   console.log(`\n--- Tes ngobrol (mode AI: ${GEMINI_API_KEY ? 'Gemini' : 'jawaban bawaan'}) ---`);
   const chats = [
@@ -1269,6 +1350,9 @@ async function runBotForever() {
       const client = new Client(undefined, { cacheMaxAge: 60_000 });
       await client.login(username, password);
       console.log(`✅ Login berhasil. Radio server: ${RADIO_URL}`);
+      // Muat peta room -> radio pembeli supaya perintah musik pertama
+      // di room pembeli langsung ke radio yang benar (best-effort).
+      await refreshRoomMap(true).catch(() => {});
 
       const bot = new Bot({
         client,
@@ -1295,7 +1379,7 @@ async function runBotForever() {
         bot.command(name, options, async (ctx) => {
           const raw = `${PREFIX}${name}${ctx.argText ? ' ' + ctx.argText : ''}`;
           try {
-            const reply = await radioChat(ctx.author.username, raw);
+            const reply = await radioChat(ctx.author.username, raw, roomIdFromCtx(ctx));
             if (reply) await ctx.reply(reply);
           } catch (e) {
             await ctx.reply('⚠️ Radio server lagi nggak bisa dihubungi. Coba lagi sebentar ya.');
